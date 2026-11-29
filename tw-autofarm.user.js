@@ -8,6 +8,9 @@
 // @match        https://*.the-west.net/game.php*
 // @exclude      https://classic.the-west.net*
 // @grant        none
+// @homepageURL  https://github.com/opsecfreak/tw-autofarm
+// @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
+// @downloadURL  https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
 // @run-at       document-end
 // ==/UserScript==
 
@@ -7074,7 +7077,8 @@
     // Items from your helper character: what is asked for, what is on its way, your wish list.
     helperHtml() {
       const s = S();
-      if (!s.helperAsk) return '<fieldset><legend>Items from your helper</legend><div class="muted">Off.</div>' + UI.chk('helperAsk', 'Ask ' + esc(s.helperName || 'my helper') + ' for items (buy orders at my home market that only it fills)') + '</fieldset>';
+      const nameRow = '<div class="row"><label>Helper character name</label><input type="text" data-s="helperName" value="' + esc(s.helperName || '') + '" placeholder="optional" style="flex:2"></div>';
+      if (!s.helperAsk) return '<fieldset><legend>Items from your helper</legend><div class="muted">Off. Optional: only if you play a second character in the same town.</div>' + nameRow + UI.chk('helperAsk', 'Ask ' + esc(s.helperName || 'my helper') + ' for items (buy orders at my home market that only it fills)') + '</fieldset>';
       const wants = helperWants();
       const posted = state.helperPosted || {};
       const rows = wants.map((w) => {
@@ -7276,8 +7280,10 @@
       const hItems = html;
       html = '';
       // Trades
-      html += '<fieldset><legend>Trades with ' + esc(s.helperName) + '</legend>';
-      if (isHelperChar()) {
+      html += '<fieldset><legend>Trades with ' + esc(s.helperName || 'a helper character') + '</legend>';
+      if (!s.helperName) {
+        html += '<div class="muted">No helper character is set up (that is optional). If you play a second character in the same town, put its name under "Items from your helper" on the Items tab and tick "Ask … for items": buy orders then go up at your home market for it to fill.</div>';
+      } else if (isHelperChar()) {
         html += '<div class="muted">This is the helper character: its helper script delivers into your main character\'s buy orders (its own panel shows them).</div>' + UI.meetHtml();
       } else {
         const rows = tradeRows();
@@ -7294,7 +7300,7 @@
         if (got.length) html += '<div><b>Received</b></div>' + got.map((e) => '<div class="ok">' + fmtWhen(e.t) + ' ' + esc(e.text.replace(/^Received /, '')) + '</div>').join('');
       }
       html += '</fieldset>';
-      b.innerHTML = LT === 'duels' ? hDuels : LT === 'trades' ? html + UI.tradeNote() : hLevel + hItems;
+      b.innerHTML = LT === 'duels' ? hDuels : LT === 'trades' ? html + (s.helperName ? UI.tradeNote() : '') : hLevel + hItems;
     },
     tradeNote() {
       return '<fieldset><legend>How the swap works</legend><div class="muted">Your main character posts a buy order at the home-town market for each piece (at the lowest price the game allows: about the item\'s sell value, which goes to ' + esc(S().helperName) + '). Only ' + esc(S().helperName) + '\'s helper fills them; your main character picks them up next time home. Items the game won\'t let on the market ("can\'t be sold") leave the list. The money a day in orders is capped by "helper orders a day" (Settings, now $' + num(S().helperDayMax) + ').</div></fieldset>';
@@ -8105,6 +8111,7 @@
       else if (t.type === 'checkbox') S()[k] = t.checked;
       else if (t.type === 'number') S()[k] = Number(t.value);
       else S()[k] = t.value;
+      if (k === 'helperName') S()[k] = String(t.value).trim();
       if (k === 'tickSeconds') restartTimer();
       if (k === 'duelSkills' || k === 'adventureSkills' || k === 'buildSkills' || k === 'gearNormal' || k === 'duelStyle') C.sets = null;
       if (k === 'skillFocus' || k === 'duelStyle' || k === 'autoSkills') UI.renderSkills(true);

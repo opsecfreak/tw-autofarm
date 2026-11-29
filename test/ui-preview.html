@@ -1,0 +1,114 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>TW AutoFarm UI preview (fake game)</title>
+<style>body{margin:0;height:100vh;background:#c9b27a url() ;font:14px Arial}#map{position:absolute;inset:0;background:repeating-linear-gradient(45deg,#cdb67f 0 40px,#c4ab70 40px 80px)}#note{position:absolute;left:10px;bottom:10px;background:#fffc;padding:6px 10px;border-radius:6px}</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="note">Fake game page for testing the AutoFarm panel. Nothing here talks to The West.</div>
+<script>
+// Minimal fake of the game's page objects (same data as test/harness.test.js).
+(function () {
+  const ITEMS = { 2101: 'Berries', 2102: 'Sugar', 2103: 'T-Bone-Steak', 2104: 'Union flag', 2105: 'Black headband', 2106: 'Cotton' };
+  const HOME = { town_id: 55, x: 1100, y: 1000, name: 'Dusty Gulch' };
+  const dur = (duration, cost, xp, money, items) => ({ duration, cost, xp, money, luck: 0, items: (items || []).map(([id, prop]) => ({ itemid: id * 1000, prop, probBonus: 0, random: false })) });
+  const JOBS = {
+    1: ['Picking berries', 11, 0, [dur(15, 1, 2, 1, [[2101, 3]]), dur(600, 5, 15, 8, [[2101, 40]]), dur(3600, 12, 40, 20, [[2101, 150]])], 20],
+    2: ['Sugar cane', 12, 5, [dur(15, 1, 3, 1, [[2102, 2]]), dur(600, 5, 20, 9, [[2102, 30]]), dur(3600, 12, 50, 25, [[2102, 100]])], 30],
+    3: ['Hunting turkey', 13, 10, [dur(15, 1, 4, 2), dur(600, 5, 25, 10), dur(3600, 12, 60, 30)], 40],
+    5: ['Guarding the fort', 15, 5, [dur(15, 1, 3, 1), dur(600, 5, 22, 9), dur(3600, 12, 55, 22)], 30],
+    7: ['Tending cotton', 17, 0, [dur(15, 1, 10, 3, [[2106, 5]]), dur(600, 5, 70, 15, [[2106, 50]]), dur(3600, 12, 180, 40, [[2106, 200]])], 25],
+    9: ['Picking cotton', 19, 0, [dur(15, 1, 2, 1, [[2106, 60]]), dur(600, 5, 12, 6, [[2106, 200]]), dur(3600, 12, 30, 15, [[2106, 500]])], 20],
+  };
+  const GROUPS = { 11: [[1050, 1000]], 12: [[1000, 1080]], 13: [[900, 1000]], 15: [[1200, 1200]], 17: [[1020, 1000]], 19: [[1300, 1000]] };
+  ITEMS[2107] = 'Needle';
+  ITEMS[2108] = 'Thread';
+  const BAG = { 2107000: 1, 2108000: 1, 2115000: 9, 2101000: 1 };
+  const req = (info, type, id, count) => ({ solved: false, info, jsInfo: type ? { type, id, count } : null });
+  const QUESTS = [
+    { id: 1, title: 'The right outfit (Unforgiven)', accepted: true, requirements: [req('Equip Black headband 0/1', 'wear_changed', 2105000, 1)] },
+    { id: 2, title: "Union flag (Henry's Birthday)", accepted: true, requirements: [req('Union flag 0/1', 'inventory_changed', 2104000, 1)] },
+    { id: 3, title: 'Juicy steaks (Well organized)', accepted: true, requirements: [req('T-Bone-Steak 0/5', 'inventory_changed', 2103000, 5)] },
+    { id: 4, title: 'There is something to celebrate I', accepted: true, requirements: [req('Berries 0/3', 'inventory_changed', 2101000, 3), req('Sugar 0/3', 'inventory_changed', 2102000, 3)] },
+    { id: 5, title: 'Bravery (The avenger)', accepted: true, requirements: [req('Guarding the fort (30 minutes)', 'task-finish-job', 5, 1800)] },
+    { id: 6, title: 'Arming up', accepted: true, requirements: [Object.assign(req('Needle 1/1', 'inventory_changed', 2107000, 1), { solved: true }), Object.assign(req('Thread 1/1', 'inventory_changed', 2108000, 1), { solved: true }), req('Cotton 0/2', 'inventory_changed', 2106000, 2)] },
+    { id: 7, title: "The chief's errand", accepted: true, finishable: true, employer: 'tecumseh', employer_name: 'Tecumseh', employer_coords: { x: 1400, y: 1000 }, requirements: [] },
+  ];
+  let qid = 100;
+  window.Game = { version: 'fake', travelSpeed: 1 };
+  window.Character = { playerId: 4242, level: 20, experience: 8120, professionId: 1, professionSkill: 12, energy: 119, maxEnergy: 150, health: 319, maxHealth: 440, money: 33, position: { x: 1000, y: 1000 }, homeTown: HOME, setProfessionSkill(v) { this.professionSkill = v; } };
+  ITEMS[2115] = 'Feathers'; ITEMS[2120] = 'Berry pie'; ITEMS[2121] = 'Corn bread'; ITEMS[2122] = 'Flour';
+  const DEFS = {
+    20000000: { item_id: 20000000, name: 'Recipe: Berry pie', type: 'recipe', profession_id: 1, craftitem: 2120000, min_level: 0, max_level: 40, resources: [{ item: 2101000, count: 2 }, { item: 2102000, count: 1 }] },
+    20001000: { item_id: 20001000, name: 'Recipe: Corn bread', type: 'recipe', profession_id: 1, craftitem: 2121000, min_level: 5, max_level: 60, resources: [{ item: 2122000, count: 1 }, { item: 2106000, count: 2 }] },
+    20002000: { item_id: 20002000, name: 'Recipe: Stew', type: 'recipe', profession_id: 1, craftitem: 2120000, min_level: 30, max_level: 90, resources: [{ item: 2101000, count: 1 }] },
+    2115000: { item_id: 2115000, name: 'Feathers', type: 'yield', usetype: 'none', sell_price: 2 },
+    2101000: { item_id: 2101000, name: 'Berries', type: 'yield', usetype: 'none', sell_price: 1 },
+    3001000: { item_id: 3001000, name: 'Old hat', type: 'head' },
+  };
+  window.Premium = { hasBonus: () => false };
+  window.UserMessage = function (t) { return { show() { console.log('UserMessage:', t); } }; };
+  window.TaskJob = function (jobId, x, y, duration) { return { type: 'job', data: { job: { id: Number(jobId) }, duration, x, y }, wayData: { x, y } }; };
+  window.TaskSleep = function (town_id, room) { return { type: 'sleep', data: { town_id, room }, wayData: { x: HOME.x, y: HOME.y } }; };
+  window.TaskWalk = function (unitId, type, x, y) { return { type: 'walk', data: { unitId, type }, wayData: { x: x || HOME.x, y: y || HOME.y } }; };
+  window.TaskQueue = { queue: [], add(t) { (Array.isArray(t) ? t : [t]).forEach((x) => { if (x.type === 'job') { const c = JOBS[x.data.job.id][3].find((d) => d.duration === x.data.duration).cost; if (Character.energy < c) return; Character.energy -= c; } x.queueId = ++qid; this.queue.push(x); }); } };
+  window.JobList = { getJobById: (id) => (JOBS[id] ? { id: +id, name: JOBS[id][0], groupid: JOBS[id][1], malus: JOBS[id][2] } : undefined), getJobsIdsByItemId: (i) => (i === 2103000 ? [3] : []), getSortedJobs: () => Object.keys(JOBS).map((id) => ({ id: +id, name: JOBS[id][0] })) };
+  window.ItemManager = { get: (id) => DEFS[id] || { name: ITEMS[Math.floor(id / 1000)] || 'item' } };
+  const inv = (k) => ({ obj: Object.assign({ item_id: Number(k) }, ItemManager.get(Number(k))), inv_id: 1000 + (Number(k) % 1000), getCount: () => BAG[k] || 0 });
+  window.Bag = { getItemCount: (id) => BAG[id] || 0, getItemByItemId: (id) => (BAG[id] ? inv(id) : null), getLastInvId: () => 1, get items_by_id() { const o = {}; Object.keys(BAG).forEach((k) => (o[k] = inv(k))); return o; } };
+  window.Wear = { get: (slot) => (slot === 'head' ? { obj: { item_id: 3001000 } } : null), carry() {} };
+  window.GameMap = { calcWayTime: (a, b) => Math.hypot(a.x - b.x, a.y - b.y) };
+  if (/usertasks/.test(location.search)) {
+    // Three tasks "you" queued before starting the bot: Guarding the fort + two corn/berry jobs.
+    TaskQueue.queue = [Object.assign(TaskJob(5, 1200, 1200, 600), { queueId: 501 }), Object.assign(TaskJob(1, 1050, 1000, 3600), { queueId: 502 }), Object.assign(TaskJob(1, 1050, 1000, 3600), { queueId: 503 })];
+  }
+  const later = (cb, v) => setTimeout(() => cb(v), 50);
+  window.Ajax = {
+    remoteCallMode(win, action, p, cb) {
+      if (win === 'work') { const jobs = {}; for (const [id, j] of Object.entries(JOBS)) jobs[id] = { id: +id, jobSkillPoints: j[4], motivation: 1, durations: j[3] }; return later(cb, { jobs }); }
+      if (win === 'building_quest') return later(cb, { quests: QUESTS });
+      if (win === 'building_hotel') return later(cb, { hotel_level: 3, own_hotel: true, rooms: { cubby: { level: 1, free: true }, bedroom: { level: 2, free: true }, hotel_room: { level: 3, free: true } } });
+      if (win === 'skill') return later(cb, { open_attrPoints: 0, open_skillPoints: 0, attributes: { strength: 8, flexibility: 7, dexterity: 6, charisma: 4 }, skills: { build: 14, punch: 15, tough: 10, endurance: 9, health: 12, ride: 9, reflex: 10, dodge: 13, hide: 8, swim: 7, aim: 11, shot: 6, pitfall: 7, finger_dexterity: 8, repair: 6, leadership: 5, tactic: 7, trade: 4, animal: 5, appearance: 6 } });
+      later(cb, { error: true, msg: 'fake: ' + win });
+    },
+    remoteCall(win, action, p, cb) {
+      if (win === 'crafting' && action === '') return later(cb, { recipes_content: [{ item_id: 20000000, last_craft: null }, { item_id: 20001000, last_craft: null }], profession_skill: 12, profession_maxskill: 700 });
+      later(cb, { error: false });
+    },
+    get(win, action, p, cb) { later(cb, { job_groups: GROUPS, towns: {}, quest_locations: { 1: [[1300, 1000]], 2: [[16000, 1000]], 14: [[25000, 4000]], 28: [[27000, 1200]] } }); },
+  };
+})();
+</script>
+<script src="../tw-autofarm.user.js"></script>
+<script>
+// Screenshot helper: ?open=1 opens the panel, &start=1 presses Start, &tab=<name> shows that tab, &hint=1 points at
+// the AutoFarm button, &closed=1 closes the panel, &sec=<key> opens a Settings section, &shot=1 hides the note. Used to make the README pictures.
+(function () {
+  const p = new URLSearchParams(location.search);
+  if (p.has('shot')) document.getElementById('note').style.display = 'none';
+  const btn = () => document.getElementById('twaf-btn');
+  const press = (el) => { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 1, clientY: 1 })); document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); };
+  const later = (ms, f) => setTimeout(f, ms);
+  later(400, () => {
+    if (!btn()) return;
+    if (p.has('hint')) {
+      const r = btn().getBoundingClientRect();
+      const h = document.createElement('div');
+      h.style.cssText = 'position:fixed;z-index:100002;left:' + (r.right + 12) + 'px;top:' + (r.top - 4) + 'px;background:#fff8d0;border:2px solid #c0392b;border-radius:6px;padding:6px 10px;font:bold 14px Arial;color:#222;box-shadow:0 2px 8px #0006';
+      h.textContent = '← click the AutoFarm button to open or close the panel (drag it to move it)';
+      document.body.appendChild(h);
+    }
+    const isOpen = document.getElementById('twaf').style.display === 'flex';
+    if ((p.has('open') && !isOpen) || (p.has('closed') && isOpen)) press(btn());
+  });
+  if (p.has('start')) later(800, () => { const b = document.querySelector('#twaf [data-a="start"]'); if (b) b.click(); });
+  if (p.get('tab')) later(Number(p.get('wait')) || 9000, () => { const t = document.querySelector('#twaf [data-tab="' + p.get('tab') + '"]'); if (t) t.click();
+    const sec = p.get('sec') && document.querySelector('#twaf details[data-sec="' + p.get('sec') + '"]');
+    if (sec) { sec.open = true; sec.scrollIntoView({ block: 'start' }); }
+  });
+})();
+</script>
+</body>
+</html>

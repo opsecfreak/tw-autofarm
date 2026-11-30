@@ -32,11 +32,11 @@ It does quest work, levelling, money farming, banking, sleeping, clothes and due
 9. [For developers](#9-for-developers)
 10. [Muse invite code](#10-muse-invite-code)
 
-**New in 1.9.2 to 1.9.4:** see [What's new](#whats-new-in-192-to-194).
+**New in 1.9.2 to 1.9.5:** see [What's new](#whats-new-in-192-to-195).
 
 ---
 
-## What's new in 1.9.2 to 1.9.4
+## What's new in 1.9.2 to 1.9.5
 
 Installed copies update themselves from this repo (Tampermonkey checks for updates). Every new switch is in
 **Settings → Main switches** and can be turned off there.
@@ -56,6 +56,12 @@ Installed copies update themselves from this repo (Tampermonkey checks for updat
 - **Quest items are bought before banking:** in your home town it buys first, then deposits. The cash for an item
   it can buy at home stays out of the bank, since purchases are paid from the cash you carry.
 - **Fixed:** NPC duels logged your total XP as the XP gained.
+- **XP grind when idle:** when every quest is waiting (a far trip, a fort battle), the XP grind runs instead of
+  idling, even if your chain only has "Quest items".
+- **Craft quest items:** a quest item one of your recipes makes (for example a Slice of cake) is crafted, and its
+  ingredients are farmed. It works with crafting switched off.
+- **"Resolve: X" quests:** a step like "Resolve: Discipline 1 (Pinkerton Agency)" means another quest comes first.
+  The bot walks to the quest location on the map that offers it and accepts it there.
 
 ---
 

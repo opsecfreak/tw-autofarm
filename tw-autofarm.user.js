@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TW AutoFarm - quest items, XP grind, task chain
 // @namespace    twaf.local
-// @version      1.9.4
+// @version      1.9.5
 // @homepageURL  https://github.com/opsecfreak/tw-autofarm
 // @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
 // @downloadURL  https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
@@ -30,7 +30,7 @@
   'use strict';
   const TEST = !!window.__TWAF_TEST__;
   if (window.TWAF && window.TWAF.version && !TEST) return; // already running in this page
-  const VERSION = '1.9.4';
+  const VERSION = '1.9.5';
 
   // ---------------------------------------------------------------- constants & defaults
   const DUR_KEYS = ['short', 'middle', 'long']; // 15 s, 10 min, 1 h
@@ -64,6 +64,8 @@
     questAreaMin: 30, // ...the area: stops within this walk (min) of that giver
     pickupQuests: true, // v1.9.2: ask the quest givers on the minimap for new quests; ones you must accept in person are walked to (near ones first)
     dailyTasks: true, // v1.9.2: daily orders (bonds): up to 3 crafts and 3 NPC duels a day even with crafting / NPC duels off
+    questCraft: true, // v1.9.5: a quest wants something you have a recipe for (Slice of cake): craft it, and farm its ingredients
+    xpBackup: true, // v1.9.5: nothing in the chain can run (quests all waiting): the XP grind runs instead of idling
     openBoxes: true, // v1.9.2: open boxes, chests, crates and parcels from the bag (bonds, nuggets, items); never ones that need a key
     smartWake: true, // quest work waiting: wake once there is enough for it, not at the full wake levels
     questWakeEnergy: 20, // ...energy points needed to wake early for quest work
@@ -1019,8 +1021,30 @@
         for (const vq of (v && v.quests) || []) addQuest({ id: 'v' + vq.id, title: vq.title + ' (accept at ' + v.name + ')', reqs: (vq.reqs || []).filter((r) => r.kind === 'item') }, quests.length + i, v.key);
       });
     }
+    // v1.9.5: a quest item no job gives but one of your recipes makes (Slice of cake): its ingredients are gathered
+    // instead (Flour, Sugar, Berries), and maybeCraft makes it. Two levels (tomato sauce <- tomato puree).
+    for (let pass = 0; pass < 2; pass++) {
+      for (const e of Array.from(m.values())) {
+        if (e.viaCraft) continue;
+        const rc = questRecipeFor(e.base);
+        if (!rc || (C.jobs && jobSources(e.base).length)) continue;
+        e.viaCraft = rc;
+        const short = e.total - G.bagCount(e.itemId);
+        if (short <= 0) continue;
+        for (const x of rc.resources) {
+          let f = m.get(x.base);
+          if (!f) m.set(x.base, (f = { base: x.base, itemId: x.itemId, total: 0, quests: [], rank: e.rank, visits: [] }));
+          f.total += short * x.count;
+          f.forCraft = rc.productName;
+          for (const qq of e.quests) if (f.quests.indexOf(qq) < 0) f.quests.push(qq);
+          f.visits = f.visits.concat(e.visits);
+          f.rank = Math.min(f.rank, e.rank);
+        }
+      }
+    }
     const out = [];
     for (const e of m.values()) {
+      if (e.viaCraft) continue; // crafted, not farmed
       e.have = G.bagCount(e.itemId);
       e.need = e.total - e.have;
       e.name = G.itemName(e.itemId);
@@ -1415,6 +1439,26 @@
             logOnce('manual' + quest.id + ':' + r.info, 'Quest "' + quest.title + '" finishes once "' + other.title + '" is done.');
             continue;
           }
+          // v1.9.5: "Resolve: Discipline 1 (Pinkerton Agency)": a quest you don't have yet, given somewhere on the map.
+          // The quest locations the bot asked (every 6 h) say who offers it: walk there (far trips too, after the work
+          // nearby), accept it on arrival, and its own steps follow.
+          if (self) {
+            const target = strip(self[1]);
+            const spot = resolveSpot(target);
+            if (spot && typeof TaskWalk !== 'undefined') {
+              res.farmable = true;
+              if (now() - (state.finishTried['goto' + quest.id] || 0) < 30 * 60000) continue;
+              const here = G.position();
+              if (here && here.x === spot.x && here.y === spot.y) continue; // there: the arrival visit accepts it
+              const travel = from ? wayTime(from, spot) : NaN;
+              cands.push({ kind: 'goto', quest, employer: spot.key, placeName: spot.name, x: spot.x, y: spot.y, travel, finishSecs: isFinite(travel) ? travel : 0, rank, ...mark(['o' + r.info]), why: label + ' → walk to ' + spot.name + ' (it gives "' + target + '")' + (isFinite(travel) && travel > 3600 ? ', ' + fmtDur(Math.round(travel)) + ' away' : '') });
+              continue;
+            }
+            const asked = Object.keys(state.locInfo || {}).length;
+            const all = Object.keys((C.map && C.map.questLocs) || {}).length;
+            logOnce('resolvewhere' + quest.id + ':' + asked, 'Quest "' + quest.title + '" needs "' + target + '" done first, and none of the ' + asked + (all ? ' of ' + all : '') + ' quest locations I asked offers it yet' + (S().pickupQuests ? ' (asked again every 6 hours)' : ' (switch on "Pick up map quests")') + '. If you know where it is: Quests tab → Plan a trip there.', 'warn');
+            continue;
+          }
           logOnce('manual' + quest.id + ':' + r.info, 'Do this one yourself: ' + label + (go ? ' (none of your quests says where that is)' : ''), 'warn');
           continue;
         }
@@ -1527,6 +1571,10 @@
       if (res.plan.closes && res.plan.kind === 'job') {
         res.plan.why += ' · finishes a quest' + (res.plan.runs > 1 ? ' (~' + res.plan.runs + ' runs, ~' + res.plan.energyNeed + ' energy)' : '');
       }
+    } else if (state.questArea && !res.pending && !C.quiet) {
+      // v1.9.5: no quest work anywhere: the area is done too (it used to stay and hold the walk home to bank).
+      log('Nothing more to do for quests around ' + state.questArea.name + '.', 'good');
+      state.questArea = null;
     }
     return res;
   }
@@ -1556,6 +1604,26 @@
       if (!best || d < best.d) best = { id: Number(t.town_id || k), x: Number(t.x), y: Number(t.y), name: strip(t.name) || 'town', d };
     }
     return best;
+  }
+  // v1.9.5: where the quest named in a "Resolve: X" step is given: a minimap quest location that offers it (asked by
+  // identifyLocations), or a quest giver you have to visit. Titles match with or without the "(Chain)" part.
+  function resolveSpot(title) {
+    const norm = (t) => strip(t || '').toLowerCase().replace(/\s*\([^)]*\)\s*$/, '').trim();
+    const full = strip(title || '').toLowerCase();
+    const want = norm(title);
+    if (!want) return null;
+    const hit = (t) => {
+      const a = strip(t || '').toLowerCase();
+      return a === full || norm(a) === want;
+    };
+    for (const k of Object.keys(state.locInfo || {})) {
+      const li = state.locInfo[k];
+      if (li && li.x && li.y && (li.quests || []).some(hit)) return { key: k, x: li.x, y: li.y, name: li.name || locLabel(k) };
+    }
+    for (const v of Object.values(state.visits || {})) {
+      if (v && v.x && v.y && (v.quests || []).some((x) => hit(x.title))) return { key: v.key, x: v.x, y: v.y, name: v.name };
+    }
+    return null;
   }
   // A person named in "Go to <name>": a quest giver seen in your quests.
   function findPlace(name) {
@@ -1977,6 +2045,15 @@
       p.objective = obj;
       state.chainRan = true;
       return p;
+    }
+    // v1.9.5: quests all waiting (far trips, things only you can do) and no XP grind in your chain: the XP grind
+    // runs as the backup instead of idling for hours.
+    if (S().xpBackup && C.jobs) {
+      const p = withBuild(q, from, planXp({ metric: 'xp', duration: S().farmDuration || 'auto' }, q, from));
+      if (p && p.kind !== 'idle' && p.kind !== 'skip') {
+        if (p.why) p.why = 'backup (nothing in the chain can run): ' + p.why;
+        return p;
+      }
     }
     return { kind: 'idle', why: 'nothing in the chain can run right now' };
   }
@@ -2515,6 +2592,11 @@
     return C.craft;
   }
 
+  // v1.9.5: the learned recipe that makes this item (for quest items), or null.
+  function questRecipeFor(base) {
+    if (!S().questCraft || !C.craft || !C.craft.recipes) return null;
+    return C.craft.recipes.find((r) => r.learned && baseId(r.product) === base && r.resources.length) || null;
+  }
   // Learned recipes that still raise your skill, best first (always over sometimes, then the harder recipe).
   function craftTargets() {
     if (!C.craft || !C.craft.recipes.length) return [];
@@ -2572,7 +2654,7 @@
     const s = S();
     // v1.9.2: the daily order "craft 3 products" (a bond): with crafting off, still up to 3 crafts a day.
     const dailyLeft = s.dailyTasks ? Math.max(0, 3 - dayCount('dcraft').n) : 0;
-    if ((!s.autoCraft && !dailyLeft) || !G.professionId() || !RECIPES[G.professionId()]) return false;
+    if ((!s.autoCraft && !dailyLeft && !s.questCraft) || !G.professionId() || !RECIPES[G.professionId()]) return false;
     if (now() < (C.craftWait || 0)) return false;
     try {
       await loadCraft();
@@ -2593,16 +2675,27 @@
     const feedNeed = {};
     if (s.autoCraft) for (const r of craftFocus()) for (const x of r.resources) bump(feedNeed, x.base, x.count * Math.max(1, Number(s.craftBatch) || 1));
     // Daily order: any learned recipe whose materials are in the bag (quest items kept), cheapest materials first.
-    const plain = targets.concat(feeders);
+    // v1.9.5: quest items one of your recipes makes come first (Slice of cake for "Field Cook training 4"), as many as
+    // the quests still need. Their ingredients are not held back for those quests (the quest wants the product).
+    const questNeed = {};
+    if (s.questCraft) for (const b of Object.keys(reserve)) {
+      const rc = questRecipeFor(Number(b));
+      if (rc && !(C.jobs && jobSources(Number(b)).length)) questNeed[rc.id] = reserve[b] - G.bagCount(rc.product);
+    }
+    const forQuest = C.craft.recipes.filter((r) => questNeed[r.id] > 0);
+    const plain = targets.concat(feeders).filter((r) => forQuest.indexOf(r) < 0);
     const daily = dailyLeft
-      ? C.craft.recipes.filter((r) => r.learned && plain.indexOf(r) < 0).sort((a, b) => a.resources.length - b.resources.length || a.min - b.min)
+      ? C.craft.recipes.filter((r) => r.learned && plain.indexOf(r) < 0 && forQuest.indexOf(r) < 0).sort((a, b) => a.resources.length - b.resources.length || a.min - b.min)
       : [];
-    for (const r of plain.concat(daily)) {
+    if (!forQuest.length && !plain.length && !daily.length) return false;
+    for (const r of forQuest.concat(plain, daily)) {
       if (r.onCooldown || !r.resources.length) continue;
       let n = Infinity;
       for (const x of r.resources) n = Math.min(n, Math.floor((G.bagCount(x.itemId) - (reserve[x.base] || 0)) / x.count));
       const forDaily = daily.indexOf(r) >= 0;
-      if (forDaily) n = Math.min(n, dailyLeft);
+      const forQ = forQuest.indexOf(r) >= 0;
+      if (forQ) n = Math.min(n, questNeed[r.id]);
+      else if (forDaily) n = Math.min(n, dailyLeft);
       else if (targets.indexOf(r) < 0) n = Math.min(n, (feedNeed[baseId(r.product)] || 0) - G.bagCount(r.product));
       if (!isFinite(n) || n < 1) continue;
       n = r.blocktime ? 1 : Math.min(n, 50);
@@ -2637,7 +2730,7 @@
       // The product is counted as crafted, not as "found": move the bag baseline along with it.
       const pb = baseId(r.product);
       if (rep.bagSeen[pb] != null) rep.bagSeen[pb] += n;
-      log('Crafted ' + n + '× ' + r.productName + ' (' + (PROFESSION[G.professionId()] || 'profession') + ' skill ' + before + (C.craft.skill !== before ? ' → ' + C.craft.skill : '') + ')' + (forDaily ? ' for the daily order (craft 3 products)' : '') + '.', 'good');
+      log('Crafted ' + n + '× ' + r.productName + ' (' + (PROFESSION[G.professionId()] || 'profession') + ' skill ' + before + (C.craft.skill !== before ? ' → ' + C.craft.skill : '') + ')' + (forQ ? ' for your quests' : forDaily ? ' for the daily order (craft 3 products)' : '') + '.', 'good');
       C.craft.at = 0; // colours change with the skill: read the recipes again
       reloadPage('refresh the bag after crafting');
       return true;
@@ -3779,6 +3872,7 @@
         const have = G.bagCount(r.itemId) + (r.kind === 'wear' && G.wornId((G.item(r.itemId) || {}).type) === fullId(base) ? 1 : 0);
         if (have >= need) continue;
         if (jobSources(base).length) continue; // a job you can do drops it: farmed, not bought
+        if (questRecipeFor(base)) continue; // v1.9.5: one of your recipes makes it: crafted, not bought
         if (C.jobs && fallbackJobs(base, 'auto').length) continue; // the game lists a job for it: farmed
         if (quest.reqs.some((x) => x.kind === 'job' && C.jobs && C.jobs.byId[x.jobId] && C.jobs.byId[x.jobId].doable)) continue; // quest-only drop of its own job
         const e = out.get(base) || { base, itemId: fullId(base), need: 0, quests: [] };
@@ -4066,8 +4160,8 @@
     if (w.shop && w.shop.price > 0 && w.shop.price <= cap) return { home: true, text: 'buys it at the ' + w.shop.win + ' for $' + num(w.shop.price) + ' when home' };
     if (w.home && w.home.unit <= cap) return { home: true, text: 'buys it at your home market for $' + num(w.home.buyNow) + ' when home' };
     if (w.near && w.near.unit <= cap) return { home: true, text: 'buys it (at the home market) for $' + num(w.near.buyNow) + ', then picks it up in ' + (w.near.town || 'that town') + ' (' + fmtDur(Math.round(w.near.walk)) + ' from home)' };
-    const over = (w.shop && w.shop.price > cap && w.shop.price) || (w.market && w.market.unit > cap && w.market.buyNow);
-    if (over) return { home: false, text: 'costs $' + num(over) + ', over your limit of $' + num(cap) + ' (Settings → Money)' };
+    const over = (w.shop && w.shop.price > cap && w.shop.price) || (w.market && w.market.unit > cap && Math.round(w.market.unit));
+    if (over) return { home: false, text: 'costs $' + num(over) + (w.shop && w.shop.price > cap ? '' : ' each') + ', over your limit of $' + num(cap) + ' (Settings → Money)' };
     if (!S().marketBuyQuest) return { home: false, text: 'buying is off (Settings → Money)' };
     return { home: false, text: 'a "wanted" order at your home market waits for a seller (placed next time home)' };
   }
@@ -4719,7 +4813,7 @@
       }
       const titles = (e.open || e.quests || []).map((x) => strip((x && (x.title || x.name)) || '')).filter(Boolean);
       const name = strip(e.name || e.employer_name || e.title || (r && (r.name || r.employer_name)) || '');
-      state.locInfo[k] = { at: now(), x: Number(pt[0]), y: Number(pt[1]), name, quests: titles.slice(0, 6), err: r && r.error ? errText(r) : '' };
+      state.locInfo[k] = { at: now(), x: Number(pt[0]), y: Number(pt[1]), name, quests: titles.slice(0, 15), err: r && r.error ? errText(r) : '' };
       if ((name || titles.length) && !old) log('Quest location ' + k + ': ' + (name || 'someone') + (titles.length ? ' (quests: ' + titles.slice(0, 3).join(', ') + ')' : '') + '.');
       if (!pickup || (r && r.error)) continue;
       const giver = { key: k, name: name || locLabel(k) };
@@ -6807,6 +6901,7 @@
     try {
       const ql = (C.map && C.map.questLocs) || {};
       rep.questLocations = Object.keys(ql).slice(0, 15).map((k) => k + ': ' + JSON.stringify(ql[k]).slice(0, 60));
+      rep.locInfo = state.locInfo || {}; // v1.9.5: who each quest location is and which quests it offers
     } catch (e) {
       rep.questLocations = 'error ' + e.message;
     }
@@ -7976,6 +8071,8 @@
         ['pickupQuests', 'Pick up map quests'],
         ['questArea', 'Finish the area first'],
         ['dailyTasks', 'Daily orders (bonds)'],
+        ['questCraft', 'Craft quest items'],
+        ['xpBackup', 'XP grind when idle'],
         ['pickFirstReward', 'Pick first reward'],
         ['workOnTheWay', 'Jobs on the way'],
         ['sleepEnabled', 'Sleep when tired'],
@@ -8521,7 +8618,7 @@
     // exposed for the test harness
     _: { isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
       mixCrafting, dressForQueue, tripStep, tripPlaces, awayBankStop, maybeDepositAway, levelStart, levelLine, maybeUseItems, wearQuestItems, craftBlockers, fastestAnimal, parseStep, timeRuns, stepPlan, loadBuild, planBuild, feederRecipes, planAhead, giversHere, arriveHere, atGiver, maybeDuelNpc, parseSkills, setWear, unusedClothes, materialNeeds, planMaterials, wayStop, sellCandidates, maybeSell, maybeCraft, loadCraft, craftTargets, craftFocus, trackQueue, trackBag, reportSections, reportText, newReport, acquireQuests, visitGiver, dressFor, dressDefault, seedStock, questReserve, localDate, renderItemsHtml: () => UI.renderItems,
-        setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea },
+        setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, questRecipeFor, resolveSpot, itemNeeds, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea },
   };
 
   // The log is kept across page loads and updates; mark where a new version starts so old lines are told apart.

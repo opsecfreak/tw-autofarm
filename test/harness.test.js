@@ -3454,6 +3454,106 @@ test('NPC duel XP: the game reports your total experience; only the gain is coun
   assert.equal(T._.duelPayoff('npc').xp, 39, 'the old 32,339 is not believed');
 });
 
+// ---------------------------------------------------------------- v1.9.5
+test('XP backup: a chain with only "Quest items" and every quest waiting -> the XP grind runs instead of idling', async () => {
+  const mk = (on) =>
+    boot((g) => {
+      g.Character.energy = 150;
+      g.quests = [{ id: 538, title: 'The sword master', accepted: true, requirements: [req('Resolve: The sword master', null)] }];
+    });
+  const a = mk();
+  a.T.state.chain = [{ id: 'q', type: 'quests' }];
+  a.T.state.settings.queueSlots = 1;
+  await a.T.step();
+  assert.equal(a.g.TaskQueue.queue.length, 1, 'something queued: ' + logText(a.T));
+  assert.equal(a.g.TaskQueue.queue[0].type, 'job');
+  const b = mk();
+  b.T.state.chain = [{ id: 'q', type: 'quests' }];
+  b.T.state.settings.queueSlots = 1;
+  b.T.state.settings.xpBackup = false;
+  await b.T.step();
+  assert.equal(b.g.TaskQueue.queue.length, 0, 'switched off: idles as before');
+  assert.match(logText(b.T), /Idle: nothing in the chain can run right now/);
+});
+
+test('quest area: no quest work anywhere -> the area is released (it used to hold the walk home to bank)', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.quests = [];
+  });
+  T.state.questArea = { x: 1000, y: 1000, name: 'Master Field Cook', at: Date.now() };
+  T.state.settings.queueSlots = 1;
+  await T.step();
+  assert.equal(T.state.questArea, null);
+  assert.match(logText(T), /Nothing more to do for quests around Master Field Cook\./);
+});
+
+test('quest crafting: a quest wants something your recipe makes -> crafted (crafting off); missing ingredients are farmed, never bought', async () => {
+  const quest = { id: 1604, title: 'Field Cook training 4 (Mentor)', accepted: true, requirements: [req('Berry pie 0/1', 'inventory_changed', 2120000, 1)] };
+  // ingredients in the bag: crafted at once
+  const a = boot((g) => {
+    FIELD_COOK(g, 60);
+    g.bag[2101000] = 2;
+    g.bag[2102000] = 1;
+    g.quests = [JSON.parse(JSON.stringify(quest))];
+  });
+  Object.assign(a.T.state.settings, { autoCraft: false, dailyTasks: false });
+  await a.T._.loadQuests(true);
+  await a.T._.maybeCraft();
+  assert.deepEqual(a.g.calls.filter((c) => c[2] === 'start_craft').map((c) => c[3].amount), [1]);
+  assert.match(logText(a.T), /Crafted 1× Berry pie .* for your quests/);
+  // nothing in the bag: the planner farms berries and sugar, and doesn't try to buy the pie
+  const b = boot((g) => {
+    FIELD_COOK(g, 60);
+    g.Character.energy = 150;
+    g.quests = [JSON.parse(JSON.stringify(quest))];
+  });
+  Object.assign(b.T.state.settings, { autoCraft: false, dailyTasks: false, farmMaterials: false, craftSharePct: 0, queueSlots: 2 });
+  await b.T._.loadJobs(true);
+  await b.T._.loadQuests(true);
+  await b.T._.loadCraft(true);
+  const needs = b.T._.itemNeeds([], b.T.caches.quests.list).map((e) => e.name + ' ' + e.need).sort();
+  assert.deepEqual(needs, ['Berries 2', 'Sugar 1']);
+  assert.ok(!b.T._.questBuyList().some((e) => e.base === 2120), 'not on the shopping list');
+  await b.T.step();
+  const q = queued(b.g);
+  assert.ok(q.length > 0 && q.every((t) => t.startsWith('Picking berries') || t.startsWith('Sugar cane')), 'only ingredient runs: ' + q.join(', '));
+  assert.doesNotMatch(logText(b.T), /No job you can do drops Berry pie/);
+});
+
+test('"Resolve: Discipline 1 (Pinkerton Agency)": walks to the quest location that offers it (far is fine) and accepts it there', async () => {
+  const PINK = { x: 4000, y: 1000 }; // ~50 min away in the fake map
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.quests = [{ id: 1683, title: 'Find Siringo (Pinkerton Agency)', accepted: true, employer: 'sheriff', employer_name: 'Sheriff John Fitzburn', employer_coords: false, requirements: [req('Resolve: Discipline 1 (Pinkerton Agency)', null)] }];
+    g.employers['7'] = [{ id: 1684, title: 'Discipline 1', acceptable: true }];
+  });
+  T.state.settings.queueSlots = 1;
+  T.state.settings.workOnTheWay = false;
+  T.state.locInfo = { 7: { at: Date.now(), x: PINK.x, y: PINK.y, name: 'Pinkerton Agency', quests: ['Discipline 1'] } };
+  await T.step();
+  assert.deepEqual(queued(g), ['walk'], logText(T));
+  assert.equal(g.TaskQueue.queue[0].data.unitId, '7');
+  assert.match(logText(T), /walk to Pinkerton Agency \(it gives "Discipline 1 \(Pinkerton Agency\)"\)/);
+  assert.doesNotMatch(logText(T), /Do this one yourself/);
+  // arrived
+  g.TaskQueue.queue = [];
+  g.Character.position = { x: PINK.x, y: PINK.y };
+  await T.step();
+  assert.ok(g.calls.some((c) => c[2] === 'accept_quest' && c[3].quest_id === 1684), 'accepted Discipline 1 there');
+});
+
+test('"Resolve: X" that no quest location offers yet: says so (and how to send it there), instead of "do this one yourself"', async () => {
+  const { T } = boot((g) => {
+    g.Character.energy = 150;
+    g.quests = [{ id: 1683, title: 'Find Siringo (Pinkerton Agency)', accepted: true, requirements: [req('Resolve: Discipline 1 (Pinkerton Agency)', null)] }];
+  });
+  T.state.settings.queueSlots = 1;
+  await T.step();
+  assert.match(logText(T), /needs "Discipline 1 \(Pinkerton Agency\)" done first, and none of the 0 quest locations I asked offers it yet \(asked again every 6 hours\)\. If you know where it is: Quests tab → Plan a trip there\./);
+  assert.doesNotMatch(logText(T), /Do this one yourself/);
+});
+
 // ---------------------------------------------------------------- run
 (async () => {
   let failed = 0;

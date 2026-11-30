@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TW AutoFarm - quest items, XP grind, task chain
 // @namespace    twaf.local
-// @version      1.9.5
+// @version      1.9.6
 // @homepageURL  https://github.com/opsecfreak/tw-autofarm
 // @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
 // @downloadURL  https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
@@ -30,7 +30,7 @@
   'use strict';
   const TEST = !!window.__TWAF_TEST__;
   if (window.TWAF && window.TWAF.version && !TEST) return; // already running in this page
-  const VERSION = '1.9.5';
+  const VERSION = '1.9.6';
 
   // ---------------------------------------------------------------- constants & defaults
   const DUR_KEYS = ['short', 'middle', 'long']; // 15 s, 10 min, 1 h
@@ -66,6 +66,10 @@
     dailyTasks: true, // v1.9.2: daily orders (bonds): up to 3 crafts and 3 NPC duels a day even with crafting / NPC duels off
     questCraft: true, // v1.9.5: a quest wants something you have a recipe for (Slice of cake): craft it, and farm its ingredients
     xpBackup: true, // v1.9.5: nothing in the chain can run (quests all waiting): the XP grind runs instead of idling
+    duelCashXp: 0.05, // v1.9.6: duels: what $1 won (or a bounty) is worth in XP when judging a duel (0.05 = $1,000 ≈ 50 XP)
+    duelAvoidDays: 7, // ...a player who beat you is left alone for this many days
+    craftForProfit: false, // v1.9.6: craft recipes whose product sells for more than its ingredients (shown on the Advisor tab)
+    craftMinProfit: 5, // ...at least this much $ more per craft
     openBoxes: true, // v1.9.2: open boxes, chests, crates and parcels from the bag (bonds, nuggets, items); never ones that need a key
     smartWake: true, // quest work waiting: wake once there is enough for it, not at the full wake levels
     questWakeEnergy: 20, // ...energy points needed to wake early for quest work
@@ -2592,6 +2596,23 @@
     return C.craft;
   }
 
+  // v1.9.6: what a learned recipe is worth: the product's shop sell price minus what its ingredients would sell for,
+  // how many you can make from the bag now (quest items held back), and the skill it still gives.
+  function recipeEconomics() {
+    if (!C.craft || !C.craft.recipes) return [];
+    const reserve = questReserve();
+    const sp = (id) => Number((G.item(id) || {}).sell_price) || 0;
+    return C.craft.recipes
+      .filter((r) => r.learned && r.resources.length)
+      .map((r) => {
+        const cost = r.resources.reduce((a, x) => a + sp(x.itemId) * x.count, 0);
+        const value = sp(r.product);
+        let n = Infinity;
+        for (const x of r.resources) n = Math.min(n, Math.floor((G.bagCount(x.itemId) - (reserve[x.base] || 0)) / x.count));
+        return { r, value, cost, profit: value - cost, n: isFinite(n) ? Math.max(0, n) : 0, skill: skillUp(r, C.craft.skill), cooldown: !!r.onCooldown };
+      })
+      .sort((a, b) => b.profit - a.profit);
+  }
   // v1.9.5: the learned recipe that makes this item (for quest items), or null.
   function questRecipeFor(base) {
     if (!S().questCraft || !C.craft || !C.craft.recipes) return null;
@@ -2654,7 +2675,7 @@
     const s = S();
     // v1.9.2: the daily order "craft 3 products" (a bond): with crafting off, still up to 3 crafts a day.
     const dailyLeft = s.dailyTasks ? Math.max(0, 3 - dayCount('dcraft').n) : 0;
-    if ((!s.autoCraft && !dailyLeft && !s.questCraft) || !G.professionId() || !RECIPES[G.professionId()]) return false;
+    if ((!s.autoCraft && !dailyLeft && !s.questCraft && !s.craftForProfit) || !G.professionId() || !RECIPES[G.professionId()]) return false;
     if (now() < (C.craftWait || 0)) return false;
     try {
       await loadCraft();
@@ -2687,15 +2708,33 @@
     const daily = dailyLeft
       ? C.craft.recipes.filter((r) => r.learned && plain.indexOf(r) < 0 && forQuest.indexOf(r) < 0).sort((a, b) => a.resources.length - b.resources.length || a.min - b.min)
       : [];
-    if (!forQuest.length && !plain.length && !daily.length) return false;
-    for (const r of forQuest.concat(plain, daily)) {
+    // v1.9.6: craft for profit (off by default): products that sell for more than their ingredients (stock list kept).
+    const profitN = {};
+    const profit = s.craftForProfit
+      ? recipeEconomics()
+          .filter((e) => e.profit >= Math.max(1, Number(s.craftMinProfit) || 0) && e.n > 0 && !e.cooldown && forQuest.indexOf(e.r) < 0)
+          .map((e) => {
+            let n = e.n;
+            for (const x of e.r.resources) {
+              const keep = ((state.materials || []).find((m) => baseId(m.id) === x.base) || {}).count || 0;
+              n = Math.min(n, Math.floor((G.bagCount(x.itemId) - keep) / x.count));
+            }
+            profitN[e.r.id] = Math.min(10, n);
+            return e.r;
+          })
+          .filter((r) => profitN[r.id] > 0 && plain.indexOf(r) < 0)
+      : [];
+    if (!forQuest.length && !plain.length && !daily.length && !profit.length) return false;
+    for (const r of forQuest.concat(plain, daily, profit)) {
       if (r.onCooldown || !r.resources.length) continue;
       let n = Infinity;
       for (const x of r.resources) n = Math.min(n, Math.floor((G.bagCount(x.itemId) - (reserve[x.base] || 0)) / x.count));
       const forDaily = daily.indexOf(r) >= 0;
       const forQ = forQuest.indexOf(r) >= 0;
+      const forProfit = !forQ && !forDaily && profit.indexOf(r) >= 0 && plain.indexOf(r) < 0;
       if (forQ) n = Math.min(n, questNeed[r.id]);
       else if (forDaily) n = Math.min(n, dailyLeft);
+      else if (forProfit) n = Math.min(n, profitN[r.id] || 0);
       else if (targets.indexOf(r) < 0) n = Math.min(n, (feedNeed[baseId(r.product)] || 0) - G.bagCount(r.product));
       if (!isFinite(n) || n < 1) continue;
       n = r.blocktime ? 1 : Math.min(n, 50);
@@ -2730,7 +2769,7 @@
       // The product is counted as crafted, not as "found": move the bag baseline along with it.
       const pb = baseId(r.product);
       if (rep.bagSeen[pb] != null) rep.bagSeen[pb] += n;
-      log('Crafted ' + n + '× ' + r.productName + ' (' + (PROFESSION[G.professionId()] || 'profession') + ' skill ' + before + (C.craft.skill !== before ? ' → ' + C.craft.skill : '') + ')' + (forQ ? ' for your quests' : forDaily ? ' for the daily order (craft 3 products)' : '') + '.', 'good');
+      log('Crafted ' + n + '× ' + r.productName + ' (' + (PROFESSION[G.professionId()] || 'profession') + ' skill ' + before + (C.craft.skill !== before ? ' → ' + C.craft.skill : '') + ')' + (forQ ? ' for your quests' : forDaily ? ' for the daily order (craft 3 products)' : forProfit ? ' to sell (worth more than its ingredients)' : '') + '.', 'good');
       C.craft.at = 0; // colours change with the skill: read the recipes again
       reloadPage('refresh the bag after crafting');
       return true;
@@ -5475,6 +5514,7 @@
     const hp = pct(G.health(), G.maxHealth());
     if (hp < 100) z -= ((100 - hp) / 100) * 1.5;
     if (extra.buff) z += 0.4;
+    if (extra.rec) z += 0.5 * Math.min(2, extra.rec.won) - 0.8 * Math.min(2, extra.rec.lost); // v1.9.6: this very opponent
     const p0 = sigmoid(z);
     const near = duelHist().filter((d) => d.kind === kind && d.won != null && Math.abs((Number(d.delta) || 0) - delta) <= 2);
     const wins = near.filter((d) => d.won).length;
@@ -5488,7 +5528,27 @@
     const xp = won.length ? won.reduce((a, d) => a + d.xp, 0) / won.length : Math.max(10, 2 * G.level());
     const en = duelHist().filter((d) => d.kind === kind && d.energy > 0).slice(-20);
     const energy = en.length ? en.reduce((a, d) => a + d.energy, 0) / en.length : 12;
-    return { xp, energy, learned: won.length };
+    // v1.9.6: the money: what a won duel brought, what a lost one cost (players only; NPC duels pay no cash).
+    const wonCash = duelHist().filter((d) => d.kind === kind && d.won && Number(d.cash) > 0).slice(-20);
+    const lostCash = duelHist().filter((d) => d.kind === kind && d.won === false && Number(d.cash) < 0).slice(-20);
+    const cash = wonCash.length ? wonCash.reduce((a, d) => a + Number(d.cash), 0) / wonCash.length : 0;
+    const cashLoss = lostCash.length ? -lostCash.reduce((a, d) => a + Number(d.cash), 0) / lostCash.length : 0;
+    return { xp, energy, learned: won.length, cash, cashLoss };
+  }
+  // v1.9.6: what you know about one opponent: duels you won / lost against them, and the last loss.
+  function oppRecord(name) {
+    const n = String(name || '').toLowerCase();
+    const h = duelHist().filter((d) => d.kind === 'player' && String(d.name || '').toLowerCase() === n && d.won != null);
+    const lost = h.filter((d) => !d.won);
+    return { won: h.length - lost.length, lost: lost.length, lastLoss: lost.length ? lost[lost.length - 1].at : 0 };
+  }
+  // v1.9.6: a bounty on a player, when the opponent list carries one (the field name is not confirmed live).
+  function oppBounty(p) {
+    for (const k of ['bounty', 'bounty_money', 'bountyMoney', 'reward', 'wanted', 'wanted_money', 'headmoney', 'price']) {
+      const v = Number(p && p[k]);
+      if (v > 0) return v;
+    }
+    return 0;
   }
   // The best job's XP per energy near you: what a duel has to beat.
   function bestJobXpPE() {
@@ -5507,9 +5567,13 @@
   // against the best job. The first few duels of a kind may run on good odds alone, to learn what they pay.
   function judgeDuel(kind, delta, extra) {
     const r = riskOf();
+    extra = extra || {};
     const o = duelOdds(kind, delta, extra);
     const pay = duelPayoff(kind);
-    const ev = o.p * pay.xp - (1 - o.p) * pay.xp * r.lossW;
+    // v1.9.6: money counts too (won cash and any bounty, at "duelCashXp" XP per $), and so does the cash a loss takes.
+    const w = Math.max(0, Number(S().duelCashXp) || 0);
+    const bounty = Math.max(0, Number(extra.bounty) || 0);
+    const ev = o.p * (pay.xp + (pay.cash + bounty) * w) - (1 - o.p) * (pay.xp * r.lossW + pay.cashLoss * w);
     const perE = ev / Math.max(1, pay.energy);
     const job = bestJobXpPE();
     const bar = job * r.ratio;
@@ -5519,7 +5583,7 @@
       ok = true;
       why = 'trial (learning what duels pay)';
     }
-    return { ok, p: o.p, n: o.n, xp: pay.xp, energy: pay.energy, perE, bar, why };
+    return { ok, p: o.p, n: o.n, xp: pay.xp, energy: pay.energy, perE, bar, why, cash: pay.cash, bounty };
   }
   function duelLossPause(kind, name) {
     const r = riskOf();
@@ -5809,11 +5873,17 @@
       // The walk, when the list says it (seconds): over your limit = not this one.
       const way = Number(p.way_time != null ? p.way_time : p.distance != null ? p.distance : NaN);
       if (way > 0 && way > duelWalkSecs() * 1.05) continue;
-      const j = judgeDuel('player', delta, { cls, buff });
-      out.push({ id: Number(p.player_id), name: strip(p.player_name || '?'), dl, delta, cls, way: way > 0 ? way : 0, j });
+      // v1.9.6: someone who beat you lately is left alone; someone you beat counts as easier; bounties pay extra.
+      const name = strip(p.player_name || '?');
+      const rec = oppRecord(name);
+      if (rec.lastLoss && now() - rec.lastLoss < Math.max(0, Number(s.duelAvoidDays) || 0) * 86400000) continue;
+      const bounty = oppBounty(p);
+      const j = judgeDuel('player', delta, { cls, buff, rec, bounty });
+      out.push({ id: Number(p.player_id), name, dl, delta, cls, way: way > 0 ? way : 0, j, bounty, rec });
     }
+    if (pclist.length && pclist[0] && typeof pclist[0] === 'object') C.opKeys = Object.keys(pclist[0]).slice(0, 40); // diagnostics: what the list carries
     out.sort((a, b) => (b.j.ok - a.j.ok) || b.j.perE - a.j.perE);
-    C.duelScan = { at: now(), mine, list: out.slice(0, 10) };
+    C.duelScan = { at: now(), mine, list: out.slice(0, 10), bounties: out.filter((o) => o.bounty > 0).length };
     return out;
   }
 
@@ -6145,6 +6215,128 @@
       C.motRuns = motRuns;
     }
     return out;
+  }
+
+  // ---------------------------------------------------------------- v1.9.6 advisor: what is worth your energy now
+  // Reward XP of a quest, when the quest log carries it (looked up loosely: the reward format isn't confirmed live).
+  function questRewardXp(id) {
+    const raw = C.quests && (C.quests.raw || []).find((x) => Number(x && x.id) === Number(id));
+    if (!raw) return 0;
+    let best = 0;
+    const walk = (o, d) => {
+      if (!o || d > 5) return;
+      if (Array.isArray(o)) return o.forEach((x) => walk(x, d + 1));
+      if (typeof o !== 'object') return;
+      for (const k of Object.keys(o)) {
+        const v = o[k];
+        if (/^(exp|experience|xp)$/i.test(k) && Number(v) > 0) best = Math.max(best, Number(v));
+        else if (/reward|experience|exp/i.test(k) && typeof v === 'string') {
+          const m = strip(v).match(/([\d,.]+)\s*(?:xp|experience)/i);
+          if (m) best = Math.max(best, Number(m[1].replace(/[,.]/g, '')) || 0);
+        } else if (typeof v === 'object') walk(v, d + 1);
+      }
+    };
+    walk(raw.questRewards || raw.rewards || raw.reward || raw, 0);
+    return best;
+  }
+  // Every way to spend energy, by XP per energy (and $ per energy): [{key, label, xpE, cashE, detail, act}].
+  function adviceOptions() {
+    const out = [];
+    if (!C.jobs || !G.ready()) return out;
+    const q = G.queue();
+    const from = queueEndPos(q) || G.position();
+    const xpTop = topJobs(from, 'xp', 1)[0];
+    if (xpTop) out.push({ key: 'xp', label: 'XP grind', xpE: xpTop.xp, cashE: xpTop.money, detail: xpTop.job.name + ' ' + fmtDur(xpTop.d.duration) + (isFinite(xpTop.walk) ? ', ' + fmtDur(Math.round(xpTop.walk)) + ' away' : ''), act: 'xp' });
+    const mTop = topJobs(from, 'money', 1)[0];
+    if (mTop) out.push({ key: 'money', label: 'Money farm', xpE: mTop.xp, cashE: mTop.money, detail: mTop.job.name + ' ' + fmtDur(mTop.d.duration), act: 'money' });
+    if (C.build && C.build.target && (C.build.durs || []).length) {
+      const d = C.build.durs[C.build.durs.length - 1];
+      const e = buildEnergy(d.secs);
+      if (e > 0 && d.xp > 0) out.push({ key: 'build', label: 'Town construction', xpE: d.xp / e, cashE: 0, detail: C.build.target.name + ' ' + fmtDur(d.secs) + (C.build.points < 0 && !(state.buildXp && state.buildXp.status === 'ok') ? ' (your construction labor points are below 0: XP not sure)' : '') });
+    }
+    // Quest work: the next stop the bot would take, and what finishing those quests pays when the log says.
+    if (C.quests) {
+      const snap = JSON.stringify({ questArea: state.questArea || null, reqRuns: state.reqRuns, unknownTries: state.unknownTries, visits: state.visits });
+      const quiet = C.quiet;
+      C.quiet = true;
+      let r = null;
+      try {
+        r = planQuests(q.slice(), from);
+      } catch (e) {
+        r = null;
+      } finally {
+        C.quiet = quiet;
+        Object.assign(state, JSON.parse(snap));
+      }
+      // Stops that finish a quest, and the quests whose open steps are all jobs / items (the ones the bot can finish).
+      const closing = ((r && r.cands) || []).filter((c) => c.closes);
+      const finishable = C.quests.list.filter((x) => !state.excludedQuests[x.id] && x.reqs.some((y) => !y.solved) && x.reqs.every((y) => y.solved || y.kind === 'item' || y.kind === 'job'));
+      const seen = new Set(finishable.map((x) => x.id));
+      const rewardXp = finishable.reduce((a, x) => a + questRewardXp(x.id), 0);
+      const energy = closing.reduce((a, c) => a + (c.energyNeed || c.cost || 0), 0);
+      const jobXp = closing.reduce((a, c) => a + (c.kind === 'job' && c.runs ? c.runs * ((C.jobs.byId[c.jobId] || { durs: [] }).durs.find((d) => d.duration === c.duration) || { xp: 0 }).xp : 0), 0);
+      const plan = r && r.plan;
+      if (plan) {
+        const e = Math.max(1, energy || plan.energyNeed || plan.cost || 1);
+        out.push({
+          key: 'quests',
+          label: 'Quest work',
+          xpE: (rewardXp + jobXp) / e,
+          cashE: 0,
+          detail: seen.size + ' quest' + (seen.size === 1 ? '' : 's') + ' can be finished' + (energy ? ' for ~' + Math.round(energy) + ' energy' : '') + (rewardXp ? ', rewards ~' + num(rewardXp) + ' XP' : ' (reward XP not in the quest log: counted as 0)') + '. Next: ' + plan.why,
+          act: 'quests',
+          unknownReward: !rewardXp,
+        });
+      } else out.push({ key: 'quests', label: 'Quest work', xpE: 0, cashE: 0, detail: 'nothing a job can do right now (far trips, fort battles and the like wait)', act: 'quests' });
+    }
+    const npc = C.npcScan && (C.npcScan.list || []).find((x) => x.j && x.j.ok);
+    if (npc) out.push({ key: 'npc', label: 'NPC duels', xpE: npc.j.perE, cashE: 0, detail: npc.name + ' (level ' + npc.lv + ', ~' + Math.round(npc.j.p * 100) + '% to win), in a town' });
+    const pd = C.duelScan && (C.duelScan.list || []).find((x) => x.j && x.j.ok);
+    if (pd) out.push({ key: 'pduel', label: 'Player duels', xpE: pd.j.perE, cashE: 0, detail: pd.name + ' (duel level ' + pd.dl + ', ~' + Math.round(pd.j.p * 100) + '%' + (pd.bounty ? ', bounty $' + num(pd.bounty) : '') + (pd.j.cash ? ', wins have paid ~$' + num(pd.j.cash) : '') + ')' });
+    return out.sort((a, b) => b.xpE - a.xpE);
+  }
+  // What really happened (report): XP per energy of each job done, per hour overall, and the duels.
+  function adviceMeasured() {
+    const rep = R();
+    const jobs = Object.values(rep.jobs || {})
+      .filter((e) => e.e > 0)
+      .map((e) => ({ name: G.jobName(e.j) + ' ' + fmtDur(e.d), n: e.n, xpE: e.xp / e.e, xp: e.xp }))
+      .sort((a, b) => b.xp - a.xp)
+      .slice(0, 6);
+    const d = duelHist();
+    const pd = d.filter((x) => x.kind === 'player' && x.won != null).slice(-20);
+    const nd = d.filter((x) => x.kind === 'npc' && x.won != null && !(x.xp > duelXpMax())).slice(-20);
+    const sum = (l, f) => l.reduce((a, x) => a + (Number(f(x)) || 0), 0);
+    return {
+      xp6: xpRate(6),
+      xp24: xpRate(24),
+      jobs,
+      pduels: pd.length ? { n: pd.length, won: pd.filter((x) => x.won).length, xp: sum(pd, (x) => x.xp) / pd.length, cash: sum(pd, (x) => x.cash) / pd.length } : null,
+      nduels: nd.length ? { n: nd.length, won: nd.filter((x) => x.won).length, xp: sum(nd, (x) => x.xp) / nd.length } : null,
+    };
+  }
+  // The headline: the best use of energy now, compared with what the bot is doing.
+  function adviceVerdict(opts) {
+    const s = S();
+    const doing = levelUpOn() ? 'Level up mode' : farmMode() === 'xp' ? 'XP farm' : farmMode() === 'money' ? 'Money farm' : 'Quests first';
+    const best = opts[0];
+    if (!best || !(best.xpE > 0)) return { text: 'Not enough data yet: let it run a little (jobs, quests and duels are measured as they happen).', doing };
+    const xp = opts.find((o) => o.key === 'xp');
+    const qw = opts.find((o) => o.key === 'quests');
+    const lines = [];
+    let pick = best;
+    // Quests unlock the next quests and their rewards are often missing from the log: they win close calls.
+    // Unknown rewards (not in the log): quests still win when they're at least half as good; known: within 30 %.
+    if (qw && qw.xpE > 0 && best.key !== 'quests' && qw.xpE >= best.xpE * (qw.unknownReward ? 0.5 : 0.7)) pick = qw;
+    lines.push('<b>Best now: ' + esc(pick.label) + '</b> (~' + pick.xpE.toFixed(1) + ' XP per energy' + (pick.cashE ? ', $' + pick.cashE.toFixed(1) + ' per energy' : '') + ').');
+    if (pick !== best) lines.push(esc(best.label) + ' pays more per energy right now (' + best.xpE.toFixed(1) + '), but quest work finishes quests (rewards, the next quests in the chain): ' + (qw.unknownReward ? 'their reward XP isn\'t in the quest log, so they are counted as 0.' : 'within 30 %.'));
+    else if (qw && qw.xpE > 0 && pick.key !== 'quests') lines.push('Quest work pays ' + qw.xpE.toFixed(1) + ' XP per energy' + (qw.unknownReward ? ' (job XP only: the quest log doesn\'t say the rewards)' : '') + ': ' + esc(best.label) + ' beats it for now (the buttons below switch); quests stay first again when you press Quests first.');
+    if (xp && pick.key === 'quests' && xp.xpE > 0) lines.push('When the quests run out, the XP grind (' + esc(xp.detail) + ', ' + xp.xpE.toFixed(1) + ' XP per energy) is next.');
+    const npc = opts.find((o) => o.key === 'npc');
+    const pd = opts.find((o) => o.key === 'pduel');
+    if ((npc || pd) && xp && Math.max(npc ? npc.xpE : 0, pd ? pd.xpE : 0) > xp.xpE) lines.push('Duels beat the best job right now: Level up mode (or Duels tab → Hunt) takes them.');
+    if (s.duelPlayers && pd && xp && pd.xpE < xp.xpE * 0.5) lines.push('Player duels pay half of the best job or less at the moment.');
+    return { text: lines.join(' '), doing, pick };
   }
 
   // ---------------------------------------------------------------- report: what happened while you were away
@@ -6902,6 +7094,15 @@
       const ql = (C.map && C.map.questLocs) || {};
       rep.questLocations = Object.keys(ql).slice(0, 15).map((k) => k + ': ' + JSON.stringify(ql[k]).slice(0, 60));
       rep.locInfo = state.locInfo || {}; // v1.9.5: who each quest location is and which quests it offers
+      rep.opKeys = C.opKeys || null; // v1.9.6: what the duel opponent list carries (bounty field?)
+      rep.questRewardSample = C.quests && C.quests.raw && C.quests.raw[0] ? JSON.stringify(C.quests.raw[0].questRewards || C.quests.raw[0].rewards || Object.keys(C.quests.raw[0])).slice(0, 600) : null;
+      rep.bountyCode = (() => {
+        try {
+          return findGameCode(/bounty|kopfgeld|wanted_?poster/i, 4);
+        } catch (e) {
+          return 'error ' + e.message;
+        }
+      })();
     } catch (e) {
       rep.questLocations = 'error ' + e.message;
     }
@@ -7137,6 +7338,7 @@
       const tab = state.ui.tab;
       const tabs = [
         ['status', 'Status'],
+        ['advice', 'Advisor'],
         ['level', 'Level up'],
         ['duels', 'Duels'],
         ['skills', 'Skills'],
@@ -7170,6 +7372,7 @@
       else if (tab === 'report') UI.renderReport();
       else if (tab === 'items') UI.renderItems();
       else if (tab === 'farm') UI.renderFarm();
+      else if (tab === 'advice') UI.renderAdvice();
       else if (tab === 'level' || tab === 'duels' || tab === 'trades') UI.renderLevel(true);
       else if (tab === 'skills') UI.renderSkills(true);
       else if (tab === 'chain') UI.renderChain();
@@ -7849,6 +8052,78 @@
       html += '</fieldset>';
       b.innerHTML = html;
     },
+    // v1.9.6: the Advisor tab: what is worth your energy, from the jobs, quests, duels and the report.
+    renderAdvice() {
+      if (!UI.ready || state.ui.tab !== 'advice' || !state.ui.open) return;
+      const b = UI.body();
+      if (!b) return;
+      if (!G.ready() || !C.jobs) {
+        b.innerHTML = '<p class="muted">Waiting for the game and the job list…</p>';
+        // Stopped bot: read what the advice needs (jobs, map, quests, recipes) once, then show it.
+        if (G.ready() && !UI.advKick) {
+          UI.advKick = true;
+          (async () => {
+            await loadJobs();
+            await loadMap();
+            await loadQuests();
+            try {
+              await loadCraft();
+            } catch (e) {
+              /* no recipes: the crafting box says so */
+            }
+          })()
+            .catch((e) => log('Advisor: could not read the game data: ' + e.message, 'warn'))
+            .then(() => {
+              UI.advKick = false;
+              UI.renderAdvice();
+            });
+        }
+        return;
+      }
+      let opts = [];
+      let me = null;
+      let crafts = [];
+      try {
+        opts = adviceOptions();
+        me = adviceMeasured();
+        crafts = recipeEconomics();
+      } catch (e) {
+        b.innerHTML = '<p class="warn">Could not work it out: ' + esc(e.message) + '</p>';
+        return;
+      }
+      const v = adviceVerdict(opts);
+      const fm = farmMode();
+      const btn = (m, label) => '<button data-a="farmmode" data-m="' + m + '"' + (fm === m && !levelUpOn() ? ' class="go"' : '') + '>' + label + '</button>';
+      const row = (o) => '<tr' + (v.pick && o.key === v.pick.key ? ' style="font-weight:bold"' : '') + '><td>' + esc(o.label) + '</td><td style="text-align:right">' + (o.xpE > 0 ? o.xpE.toFixed(1) : '–') + '</td><td style="text-align:right">' + (o.cashE > 0 ? '$' + o.cashE.toFixed(1) : '') + '</td><td class="muted">' + esc(o.detail) + '</td></tr>';
+      const tbl = '<table style="width:100%;border-collapse:collapse"><tr class="muted"><td></td><td style="text-align:right">XP/energy</td><td style="text-align:right">$/energy</td><td></td></tr>' + opts.map(row).join('') + '</table>';
+      const jobs = me.jobs.length ? me.jobs.map((j) => '<div>' + esc(j.name) + ': ' + j.n + ' run' + (j.n > 1 ? 's' : '') + ', ' + j.xpE.toFixed(1) + ' XP/energy</div>').join('') : '<div class="muted">No finished jobs in this report yet.</div>';
+      const duelLine = (k, d) => (d ? '<div>' + k + ': won ' + d.won + ' of ' + d.n + ', ~' + num(d.xp) + ' XP' + (d.cash != null ? ', ' + (d.cash >= 0 ? '+$' : '−$') + num(Math.abs(d.cash)) : '') + ' a duel</div>' : '');
+      const sk = C.craft ? C.craft.skill : 0;
+      const craftRows = crafts.slice(0, 8).map((e) => '<tr><td>' + esc(e.r.productName) + '</td><td style="text-align:right">' + (e.profit >= 0 ? '+$' : '−$') + num(Math.abs(e.profit)) + '</td><td style="text-align:right">' + e.n + '</td><td class="muted">' + (e.skill === 1 ? 'skill up' : e.skill ? 'skill sometimes' : 'no skill') + (e.cooldown ? ', cooling down' : '') + '</td></tr>').join('');
+      const bestCraft = crafts.find((e) => e.n > 0 && e.profit >= Math.max(1, Number(S().craftMinProfit) || 0));
+      const craftNote = !C.craft
+        ? 'Your recipes are read on the next check.'
+        : !crafts.length
+          ? 'No learned recipes.'
+          : bestCraft
+            ? (S().craftForProfit ? 'Crafting for profit is on: ' : 'Turn on "Craft for profit" below: ') + bestCraft.n + '× ' + esc(bestCraft.r.productName) + ' sells for $' + num(bestCraft.profit) + ' more each than its ingredients.'
+            : 'Nothing you can make now sells for more than its ingredients' + (crafts.some((e) => e.skill > 0 && e.n > 0) ? ', but some still raise your skill (Craft switch in Settings).' : '.');
+      const sc = C.duelScan;
+      const bountyNote = sc && sc.bounties ? sc.bounties + ' player' + (sc.bounties > 1 ? 's' : '') + ' nearby with a bounty on them (counted as $ in the odds).' : 'No bounties seen in the opponent list' + (C.opKeys ? '' : ' (the list is read when duels look for opponents)') + '. If the game shows one there, send Copy diagnostics ("opKeys") so I can read it.';
+      b.innerHTML =
+        '<fieldset><legend>Best use of your energy</legend><div class="now">' + v.text + '</div>' +
+        '<div class="muted">Now: ' + esc(v.doing) + '.</div>' +
+        '<div class="row">' + btn('quests', 'Quests first') + btn('xp', 'XP farm') + btn('money', 'Money farm') + '<a href="#" data-tab="level">Level up mode →</a></div></fieldset>' +
+        '<fieldset><legend>Options, per energy</legend>' + tbl + '<div class="muted">Energy is what limits you (sleep gives it back), so everything is compared per energy point. Duels: expected XP after the risk of losing, with won cash and bounties at ' + (Number(S().duelCashXp) || 0) + ' XP per $.</div></fieldset>' +
+        '<fieldset><legend>What really happened (report since ' + fmtWhen(R().since) + ')</legend>' +
+        '<div>XP an hour: ' + (me.xp6 > 0 ? num(me.xp6) + ' (last 6 h)' : '–') + (me.xp24 > 0 ? ', ' + num(me.xp24) + ' (24 h)' : '') + '</div>' + jobs + duelLine('Player duels', me.pduels) + duelLine('NPC duels', me.nduels) + '</fieldset>' +
+        '<fieldset><legend>Duel targets</legend>' +
+        (sc && sc.list.length ? sc.list.slice(0, 6).map((o) => '<div>' + esc(o.name) + ' <span class="muted">duel level ' + o.dl + ', ~' + Math.round(o.j.p * 100) + '%' + (o.bounty ? ', bounty $' + num(o.bounty) : '') + (o.rec && (o.rec.won || o.rec.lost) ? ', you ' + o.rec.won + '–' + o.rec.lost : '') + ': ' + esc(o.j.why) + ' (' + o.j.perE.toFixed(1) + ' XP/energy)</span></div>').join('') : '<div class="muted">No opponents scanned yet (Duels tab → Check opponents now).</div>') +
+        '<div class="muted">' + bountyNote + ' Players who beat you are left alone for ' + (Number(S().duelAvoidDays) || 0) + ' days.</div></fieldset>' +
+        '<fieldset><legend>Crafting' + (C.craft ? ' (skill ' + sk + ')' : '') + '</legend>' +
+        (craftRows ? '<table style="width:100%;border-collapse:collapse"><tr class="muted"><td></td><td style="text-align:right">profit</td><td style="text-align:right">can make</td><td></td></tr>' + craftRows + '</table>' : '') +
+        '<div>' + craftNote + '</div>' + UI.chk('craftForProfit', 'Craft for profit (stock list and quest items kept)') + '</fieldset>';
+    },
     renderFarm() {
       if (!UI.ready || state.ui.tab !== 'farm' || !state.ui.open) return;
       const b = UI.body();
@@ -8335,7 +8610,7 @@
         C.planWait = 0;
         UI.plan = null;
         save();
-        UI.renderFarm();
+        UI.renderBody();
         return;
       } else if (a === 'shaman') {
         const w = openShaman();
@@ -8618,7 +8893,7 @@
     // exposed for the test harness
     _: { isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
       mixCrafting, dressForQueue, tripStep, tripPlaces, awayBankStop, maybeDepositAway, levelStart, levelLine, maybeUseItems, wearQuestItems, craftBlockers, fastestAnimal, parseStep, timeRuns, stepPlan, loadBuild, planBuild, feederRecipes, planAhead, giversHere, arriveHere, atGiver, maybeDuelNpc, parseSkills, setWear, unusedClothes, materialNeeds, planMaterials, wayStop, sellCandidates, maybeSell, maybeCraft, loadCraft, craftTargets, craftFocus, trackQueue, trackBag, reportSections, reportText, newReport, acquireQuests, visitGiver, dressFor, dressDefault, seedStock, questReserve, localDate, renderItemsHtml: () => UI.renderItems,
-        setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, questRecipeFor, resolveSpot, itemNeeds, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea },
+        setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, adviceOptions, adviceMeasured, adviceVerdict, recipeEconomics, oppRecord, oppBounty, questRewardXp, questRecipeFor, resolveSpot, itemNeeds, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea },
   };
 
   // The log is kept across page loads and updates; mark where a new version starts so old lines are told apart.

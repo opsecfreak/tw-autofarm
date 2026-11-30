@@ -3554,6 +3554,83 @@ test('"Resolve: X" that no quest location offers yet: says so (and how to send i
   assert.doesNotMatch(logText(T), /Do this one yourself/);
 });
 
+// ---------------------------------------------------------------- v1.9.6
+test('advisor: options compared per energy (XP grind, money farm, quest work with its reward XP); the verdict names the best', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.quests = [{ id: 9, title: 'Berries for Henry', accepted: true, requirements: [req('Berries 0/2', 'inventory_changed', 2101000, 2)], questRewards: { exp: 900, money: 50 } }];
+  });
+  await T._.loadJobs(true);
+  await T._.loadMap();
+  await T._.loadQuests(true);
+  assert.equal(T._.questRewardXp(9), 900);
+  const opts = T._.adviceOptions();
+  const keys = opts.map((o) => o.key);
+  assert.ok(keys.includes('xp') && keys.includes('money') && keys.includes('quests'), keys.join(','));
+  const qw = opts.find((o) => o.key === 'quests');
+  assert.ok(qw.xpE > 0 && /rewards ~900 XP/.test(qw.detail), qw.detail);
+  for (let i = 1; i < opts.length; i++) assert.ok(opts[i - 1].xpE >= opts[i].xpE, 'sorted');
+  const v = T._.adviceVerdict(opts);
+  assert.match(v.text, /Best now: /);
+  assert.equal(v.doing, 'Quests first');
+  assert.deepEqual(T.state.questArea || null, null, 'looking changes nothing');
+});
+
+test('duel targets: a bounty and the cash wins bring count; a player who beat you is left alone for a week; one you beat counts as easier', async () => {
+  const { T } = boot((g) => {
+    g.Character.energy = 150;
+  });
+  await T._.loadJobs(true);
+  T.state.settings.duelPlayers = true;
+  T._.setDuelRisk('balanced');
+  const day = 86400000;
+  T.state.duelHist = [
+    { at: Date.now() - 2 * day, kind: 'player', name: 'Bully', won: false, xp: 0, cash: -300, energy: 12, delta: 5 },
+    { at: Date.now() - 3 * day, kind: 'player', name: 'Easy', won: true, xp: 200, cash: 2000, energy: 12, delta: 4 },
+  ];
+  const plain = T._.judgeDuel('player', 4, {});
+  const bounty = T._.judgeDuel('player', 4, { bounty: 5000 });
+  assert.ok(bounty.perE > plain.perE, 'a $5,000 bounty makes it worth more');
+  assert.ok(plain.cash > 0, 'won cash is learned from the history');
+  const list = T._.rankOpponents([
+    { player_id: 1, player_name: 'Bully', duellevel: 15 },
+    { player_id: 2, player_name: 'Easy', duellevel: 15 },
+    { player_id: 3, player_name: 'Stranger', duellevel: 15 },
+  ], 19, false);
+  const names = list.map((o) => o.name);
+  assert.ok(!names.includes('Bully'), 'beat you 2 days ago: skipped');
+  const easy = list.find((o) => o.name === 'Easy');
+  const stranger = list.find((o) => o.name === 'Stranger');
+  assert.ok(easy.j.p > stranger.j.p, 'beaten before: better odds');
+  T.state.duelHist[0].at = Date.now() - 8 * day;
+  assert.ok(T._.rankOpponents([{ player_id: 1, player_name: 'Bully', duellevel: 15 }], 19, false).length === 1, 'after a week: back on the list');
+});
+
+test('crafting for profit (off by default): products worth more than their ingredients are crafted; the stock list is kept', async () => {
+  const mk = (on) =>
+    boot((g) => {
+      FIELD_COOK(g, 60);
+      g.itemDefs[2101000] = { item_id: 2101000, name: 'Berries', type: 'yield', usetype: 'none', sell_price: 1 };
+      g.itemDefs[2102000] = { item_id: 2102000, name: 'Sugar', type: 'yield', usetype: 'none', sell_price: 2 };
+      g.bag[2101000] = 10;
+      g.bag[2102000] = 5;
+    });
+  const a = mk();
+  Object.assign(a.T.state.settings, { autoCraft: false, dailyTasks: false, questCraft: false });
+  await a.T._.maybeCraft();
+  assert.equal(a.g.calls.filter((c) => c[2] === 'start_craft').length, 0, 'off by default');
+  await a.T._.loadCraft(true);
+  const e = a.T._.recipeEconomics()[0];
+  assert.equal(e.profit, 20 - (2 * 1 + 2), 'pie $20 - 2 berries - 1 sugar');
+  assert.equal(e.n, 5);
+  const b = mk();
+  Object.assign(b.T.state.settings, { autoCraft: false, dailyTasks: false, questCraft: false, craftForProfit: true });
+  b.T.state.materials = [{ id: 2102, count: 2 }]; // keep 2 sugar
+  await b.T._.maybeCraft();
+  assert.deepEqual(b.g.calls.filter((c) => c[2] === 'start_craft').map((c) => c[3].amount), [3], '5 sugar - 2 kept = 3 pies');
+  assert.match(logText(b.T), /to sell \(worth more than its ingredients\)/);
+});
+
 // ---------------------------------------------------------------- run
 (async () => {
   let failed = 0;

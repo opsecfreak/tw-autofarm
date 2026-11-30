@@ -32,11 +32,11 @@ It does quest work, levelling, money farming, banking, sleeping, clothes and due
 9. [For developers](#9-for-developers)
 10. [Muse invite code](#10-muse-invite-code)
 
-**New in 1.9.2 to 1.9.5:** see [What's new](#whats-new-in-192-to-195).
+**New in 1.9.2 to 1.9.6:** see [What's new](#whats-new-in-192-to-196).
 
 ---
 
-## What's new in 1.9.2 to 1.9.5
+## What's new in 1.9.2 to 1.9.6
 
 Installed copies update themselves from this repo (Tampermonkey checks for updates). Every new switch is in
 **Settings → Main switches** and can be turned off there.
@@ -62,6 +62,15 @@ Installed copies update themselves from this repo (Tampermonkey checks for updat
   ingredients are farmed. It works with crafting switched off.
 - **"Resolve: X" quests:** a step like "Resolve: Discipline 1 (Pinkerton Agency)" means another quest comes first.
   The bot walks to the quest location on the map that offers it and accepts it there.
+- **Advisor tab** (next to Status):
+  - Says what is worth your energy right now (XP grind, quest work, duels, construction), compared per energy
+    point.
+  - Shows what really happened: XP an hour, XP per energy of each job, duel results.
+  - Has buttons to switch between quests, the XP farm and the money farm.
+- **Tactical duels:** won cash and bounties count toward a duel's value. Players who beat you are left alone for a
+  week, and ones you beat before get better odds.
+- **Crafting economics:** profit and skill gain per recipe on the Advisor tab. Optional **Craft for profit** (off by
+  default) keeps your stock list and quest items.
 
 ---
 

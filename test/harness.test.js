@@ -1471,6 +1471,7 @@ test('crafting: no skill left in a recipe (grey) -> not crafted, materials not f
     g.bag[2102000] = 3;
   });
   T.state.settings.queueSlots = 1;
+  T.state.settings.dailyTasks = false;
   await T.step();
   assert.equal(g.calls.filter((c) => c[2] === 'start_craft').length, 0);
   assert.deepEqual(queued(g), ['Tending cotton@3600'], 'plain XP grind');
@@ -2569,7 +2570,7 @@ test('v1.6: crafting off again, XP skill focus and duel safety switched on once'
   const s = T.state.settings;
   assert.equal(s.autoCraft, false);
   assert.equal(s.farmMaterials, false);
-  assert.equal(s.skillFocus, 'auto', 'v1.9: duel skills / XP jobs, not construction (you said the points went to the wrong place)');
+  assert.equal(s.skillFocus, 'balanced', 'v1.9.3: the all-round build, not construction');
   assert.equal(s.duelSafeCash, 1000);
   const later = boot(null, { running: true, settingsVersion: 13, settings: { skillFocus: 'xp', duelSafeCash: 0 } });
   assert.equal(later.T.state.settings.skillFocus, 'xp', 'your later choice stays');
@@ -2699,7 +2700,7 @@ test('"Window: fort battle overview opened": the game window with those words is
   }
 });
 
-test('gear transfer: the helper lists its bag clothes and weapons (spare ones ticked); the list orders each piece for $1 on the main', async () => {
+test('gear transfer: the helper lists its bag clothes and weapons (spare ones ticked); the list orders each piece at the shop price on the main', async () => {
   const giver = boot((g) => {
     g.bagList = true;
     g.Character.name = 'HelperChar';
@@ -2717,7 +2718,7 @@ test('gear transfer: the helper lists its bag clothes and weapons (spare ones ti
 
   const { g, T } = boot((g) => {
     g.Character.energy = 150;
-    g.Character.money = 500;
+    g.Character.money = 2000;
     g.Character.level = 25;
     g.Character.position = { x: HOME.x, y: HOME.y };
     g.quests = [];
@@ -2733,7 +2734,8 @@ test('gear transfer: the helper lists its bag clothes and weapons (spare ones ti
   T.state.helperWishes = { 106: { count: 1, gear: true }, 873: { count: 2, gear: true } };
   await T._.maybeMarket([]);
   const puts = g.calls.filter((c) => c[2] === 'putup' && c[3].direction === 'BUY');
-  assert.deepEqual(puts.map((c) => [c[3].item_id, c[3].itemcount, c[3].maxprice]).sort(), [[106000, 1, 300], [873000, 2, 40]], 'the lowest price the game allows: the sell value');
+  assert.deepEqual(puts.map((c) => [c[3].item_id, c[3].itemcount, c[3].maxprice]).sort(), [[106000, 1, 900], [873000, 2, 120]], 'the shop price (the sell value was refused live as too low)');
+  assert.equal(T._.dayCount('helper').n, 0, 'gear from your own helper is not counted against the daily limit');
 });
 
 test('daily meeting: at the hour (UTC) the main walks home with gear on order, waits, posts the orders and picks up; then back to work', async () => {
@@ -2761,7 +2763,7 @@ test('daily meeting: at the hour (UTC) the main walks home with gear on order, w
   g.Character.position = { x: HOME.x, y: HOME.y };
   await T.step();
   assert.match(logText(T), /Meeting: in .*, waiting here until/);
-  assert.ok(g.calls.some((c) => c[2] === 'putup' && c[3].item_id === 873000 && c[3].maxprice === 20), 'the order is up (sell value $20)');
+  assert.ok(g.calls.some((c) => c[2] === 'putup' && c[3].item_id === 873000 && c[3].maxprice === 60), 'the order is up (shop price $60)');
   assert.equal(g.TaskQueue.queue.length, 0, 'no jobs while waiting');
   // the helper delivered: picked up, meeting ends early
   g.pickup = [{ item_id: 873000, item_count: 1 }];
@@ -3067,7 +3069,7 @@ test('skill points with duels on: the duel build (no construction); the shaman p
   });
   T.state.settings.queueSlots = 1;
   T._.setDuelRisk('balanced');
-  assert.equal(T.state.settings.skillFocus, 'auto');
+  T.state.settings.skillFocus = 'auto'; // (the default is 'balanced' since v1.9.3)
   assert.equal(T._.skillFocusNow(), 'duel');
   await T.step();
   const sv = g.skillSaved;
@@ -3118,20 +3120,21 @@ test('helper orders: "too low" goes up next time; "can\'t be sold" leaves the li
     if (win === 'building_market' && action === 'putup' && params.direction === 'BUY') {
       g.calls.push(['call', win, action, params]);
       if (params.item_id === 107000) return cb({ error: true, msg: "This item can't be sold." });
-      if (params.maxprice < 600) return cb({ error: true, msg: "The item's auction price is too low." });
+      if (params.maxprice < 1800) return cb({ error: true, msg: "The item's auction price is too low." });
       return cb({ error: false, msg: {} });
     }
     return orig.apply(this, arguments);
   };
   T.state.settings.helperDayMax = 5000;
+  g.Character.money = 5000;
   T.state.helperWishes = { 106: { count: 1, gear: true }, 107: { count: 1, gear: true } };
   await T._.askHelper({ id: 55, x: HOME.x, y: HOME.y, name: 'home' });
   assert.ok(!T.state.helperWishes[107], 'the revolver is off the list');
   assert.match(logText(T), /can't go through the market at all/);
-  assert.equal(T.state.helperUnit[106], 600, 'next time twice the sell value');
+  assert.equal(T.state.helperUnit[106], 1800, 'next time twice the shop price');
   await T._.askHelper({ id: 55, x: HOME.x, y: HOME.y, name: 'home' });
   const ok = g.calls.filter((c) => c[2] === 'putup' && c[3].item_id === 106000).map((c) => c[3].maxprice);
-  assert.deepEqual(ok, [300, 600]);
+  assert.deepEqual(ok, [900, 1800]);
   assert.ok(T.state.helperPosted[106], 'posted');
   assert.equal(g.calls.filter((c) => c[2] === 'putup' && c[3].item_id === 107000).length, 1, 'the revolver tried once only');
 });
@@ -3169,6 +3172,286 @@ test('knocked out: a health item instead of the bed; asleep: items get you up ea
   assert.equal(b.g.calls.filter((c) => c[1] === 'task' && c[2] === 'cancel').length, 1, 'woke up early');
   assert.match(logText(b.T), /Used Bandage|Out of bed sooner: used Bandage/);
   assert.match(logText(b.T), /Waking up early for the XP farm/);
+});
+
+// ---------------------------------------------------------------- v1.9.2
+test('quest area: arriving at a giver makes it the area; nearby work first, the far turn-in waits, then it moves on', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.Character.position = { x: 1000, y: 1000 };
+    g.quests = [
+      { id: 501, title: 'Far errand', accepted: true, finishable: true, employer: 'farman', employer_name: 'Far Man', employer_coords: { x: 2000, y: 1000 }, requirements: [] },
+      { id: 502, title: 'Berry hunt', accepted: true, requirements: [req('Berries 0/3', 'inventory_changed', 2101000, 3)] },
+    ];
+  });
+  T.state.settings.queueSlots = 1;
+  T.state.settings.questAreaMin = 5; // 300 px in the fake map (1 s per pixel)
+  T.state.questArea = { x: 1000, y: 1000, name: 'Old Pete', at: Date.now() };
+  await T.step();
+  assert.ok(queued(g)[0] && queued(g)[0].startsWith('Picking berries'), 'the berries next door first: ' + queued(g).join(', '));
+  assert.match(logText(T), /Staying around Old Pete until the quest work there is done \(1 farther stop waits\)/);
+  // the berries are in and that quest is gone: nothing left around here -> on to the far giver
+  g.TaskQueue.queue = [];
+  g.quests = [g.quests[0]];
+  T.caches.quests.at = 0;
+  await T.step();
+  assert.deepEqual(queued(g), ['walk'], 'walks to the far giver now');
+  assert.match(logText(T), /Nothing more to do for quests around Old Pete: moving on to the farther quests/);
+  assert.equal(T.state.questArea, null);
+});
+
+test('quest area: set when you arrive at a giver; while there, the walk home to bank waits (unless the cash is over the force level)', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.Character.position = { x: 2000, y: 1000 };
+    g.quests = [{ id: 41, title: "Chief's errand", accepted: true, finishable: true, employer: 'tecumseh', employer_name: 'Tecumseh', employer_coords: { x: 2000, y: 1000 }, requirements: [] }];
+  });
+  T.state.settings.questAreaMin = 5;
+  await T.step();
+  assert.equal(g.calls.filter((c) => c[2] === 'finish_quest').length, 1, 'turned in on arrival');
+  assert.equal(T.state.questArea && T.state.questArea.name, 'Tecumseh');
+  assert.match(logText(T), /Quest area: Tecumseh/);
+  g.Character.money = 6000; // over "walk home at $5,000", under "walk home anyway at $10,000"; home is 900 px away
+  assert.equal(await T._.bankWalk([]), false);
+  assert.match(logText(T), /walk home to bank waits until the quests around Tecumseh are done \(from \$10,000 it walks home anyway\)/);
+  g.Character.money = 12000;
+  assert.equal(await T._.bankWalk([]), true, 'a lot of cash: home anyway');
+});
+
+test('pick up quests: the minimap givers are asked (nearest first); a quest taken from afar is accepted, one you must be at becomes a visit', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.questLocs = { farm: [[1300, 1000]], 7: [[5000, 1000]] };
+    g.locNames = { farm: 'Farmer Joe' };
+    g.employers.farm = [
+      { id: 801, title: 'Hay for Joe', acceptable: true },
+      { id: 802, title: 'Come and see', acceptable: true, requirements: [] },
+      { id: 803, title: 'Too early', acceptable: false },
+    ];
+    g.presence[802] = { x: 1300, y: 1000 };
+  });
+  await T._.loadJobs(true);
+  await T._.loadMap();
+  await T._.loadQuests(true);
+  await T._.identifyLocations();
+  const acc = g.calls.filter((c) => c[2] === 'accept_quest').map((c) => c[3].quest_id);
+  assert.deepEqual(acc, [801, 802], 'not the one that is not open to you');
+  assert.match(logText(T), /Picked up new quest "Hay for Joe" from Farmer Joe/);
+  assert.ok(T.state.visits.farm && T.state.visits.farm.quests.some((q) => q.id === 802), 'walked to later: ' + JSON.stringify(T.state.visits));
+  assert.ok(T.state.lastReloadAt > 0, 'reloads to show the new quest');
+  // asked again only after 6 hours
+  T.caches.locWait = 0;
+  const n = g.calls.filter((c) => c[1] === 'quest_employer').length;
+  await T._.identifyLocations();
+  assert.equal(g.calls.filter((c) => c[1] === 'quest_employer').length, n, 'not again so soon');
+});
+
+test('daily orders: with crafting off, still 3 crafts a day (any recipe, even one with no skill left)', async () => {
+  const { g, T } = boot((g) => {
+    FIELD_COOK(g, 60);
+    g.bag[2101000] = 5;
+    g.bag[2102000] = 3;
+  });
+  T.state.settings.autoCraft = false;
+  await T._.maybeCraft();
+  let crafts = g.calls.filter((c) => c[2] === 'start_craft').map((c) => c[3].amount);
+  assert.deepEqual(crafts, [2], 'as many as the bag allows (2)');
+  assert.match(logText(T), /for the daily order \(craft 3 products\)/);
+  g.bag[2101000] = 10;
+  g.bag[2102000] = 10;
+  T.caches.craftWait = 0;
+  await T._.maybeCraft();
+  T.caches.craftWait = 0;
+  await T._.maybeCraft();
+  crafts = g.calls.filter((c) => c[2] === 'start_craft').map((c) => c[3].amount);
+  assert.deepEqual(crafts, [2, 1], 'then 1 more, then none: 3 for the day');
+  // and off means off
+  const b = boot((g) => {
+    FIELD_COOK(g, 60);
+    g.bag[2101000] = 5;
+    g.bag[2102000] = 3;
+  });
+  b.T.state.settings.autoCraft = false;
+  b.T.state.settings.dailyTasks = false;
+  await b.T._.maybeCraft();
+  assert.equal(b.g.calls.filter((c) => c[2] === 'start_craft').length, 0);
+});
+
+test('daily orders: with NPC duels off, still 3 NPC duels a day in town', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.Character.health = 440;
+    g.duelData = { npcs: { arrival_delay: 0, npcs: [{ duelnpc_id: 1, npc_name: 'Drunk', npc_level: 12, arrival_delta: 0 }] } };
+    g.duelResults = [1, 2, 3, 4].map(() => ({ error: false, health: 440, experience: 20, data: { duelResult: 'You won' } }));
+  });
+  for (let i = 0; i < 4; i++) {
+    T.caches.duelWait = 0;
+    await T._.maybeDuelNpc();
+  }
+  assert.equal(g.calls.filter((c) => c[2] === 'duel_npc').length, 3);
+});
+
+test('boxes: chests and parcels are opened (bonds too); never one that needs a key, a premium one, or one a quest wants', async () => {
+  const { g, T } = boot((g) => {
+    g.bagList = true;
+    g.Character.energy = 150;
+    g.itemDefs[3700000] = { item_id: 3700000, name: 'Small treasure chest', type: 'yield', usetype: 'use', description: 'Contains a random item.' };
+    g.itemDefs[3701000] = { item_id: 3701000, name: 'Locked chest', type: 'yield', usetype: 'use', description: 'You need a key to open it.' };
+    g.itemDefs[3702000] = { item_id: 3702000, name: 'Parcel of bonds', type: 'yield', usetype: 'use', description: 'Contains Union Pacific bonds.' };
+    g.itemDefs[3703000] = { item_id: 3703000, name: 'Premium chest', type: 'yield', usetype: 'use' };
+    g.itemDefs[3704000] = { item_id: 3704000, name: 'Wooden box', type: 'yield', usetype: 'none' };
+    g.itemDefs[3705000] = { item_id: 3705000, name: 'Gift box', type: 'yield', usetype: 'use' };
+    for (const id of [3700000, 3701000, 3702000, 3703000, 3704000, 3705000]) g.bag[id] = 1;
+    g.quests = [{ id: 77, title: 'Bring the gift', accepted: true, requirements: [req('Gift box 1/1', 'inventory_changed', 3705000, 1)] }];
+    g.useResults = { 3700000: { items: [{ item_id: 2102000, count: 1 }] }, 3702000: { items: [] } };
+  });
+  await T._.loadQuests(true);
+  for (let i = 0; i < 6; i++) {
+    T.caches.useWait = 0;
+    await T._.maybeUseItems();
+  }
+  const used = g.calls.filter((c) => c[2] === 'use_item').map((c) => c[3].item_id).sort();
+  assert.deepEqual(used, [3700000, 3702000]);
+  assert.match(logText(T), /Opened Small treasure chest: Sugar/);
+  assert.equal(T._.keepItem(g.itemDefs[3702000]), true, 'still never "used" as a helper item');
+});
+
+// ---------------------------------------------------------------- v1.9.3
+test('job items: "+50 labor points towards <job>" is used when it opens a job a quest needs; never for jobs you can do or when too small', async () => {
+  const { g, T } = boot((g) => {
+    g.bagList = true;
+    g.Character.energy = 150;
+    g.jsp = { 5: 0 }; // Guarding the fort: 5 labor points short
+    g.quests = [{ id: 1301, title: 'Bravery', accepted: true, requirements: [req('Fort duty (0 minutes / 30 minutes)', 'task-finish-job', 5, 1800)] }];
+    g.itemDefs[3800000] = { item_id: 3800000, name: 'Strengthening Handcuffs', type: 'yield', usetype: 'use', usebonus: ['+50 labor points towards Transporting prisoners', '+50 labor points towards Chasing bandits'] };
+    g.itemDefs[3801000] = { item_id: 3801000, name: 'Fort whistle', type: 'yield', usetype: 'use', usebonus: ['+3 labor points towards Guarding the fort'] };
+    g.itemDefs[3802000] = { item_id: 3802000, name: 'Fort horn', type: 'yield', usetype: 'use', usebonus: ['+20 labor points towards Guarding the fort', '+20 labor points towards Picking berries'], description: 'Uses: 5' };
+    for (const id of [3800000, 3801000, 3802000]) g.bag[id] = 1;
+    g.useResults = { 3802000: { items: [] } };
+  });
+  assert.deepEqual(T._.jobBoosts(g.itemDefs[3800000]), [{ lp: 50, job: 'transporting prisoners' }, { lp: 50, job: 'chasing bandits' }]);
+  assert.deepEqual(T._.jobBoosts(g.itemDefs[3802000]).map((b) => b.job), ['guarding the fort', 'picking berries'], '"Uses: 5" is not part of the job name');
+  await T._.loadJobs(true);
+  await T._.loadQuests(true);
+  assert.ok(!T.caches.jobs.byId[5].doable, 'the fort is locked');
+  assert.equal(await T._.maybeJobBoost(), true);
+  const used = g.calls.filter((c) => c[2] === 'use_item').map((c) => c[3].item_id);
+  assert.deepEqual(used, [3802000], 'only the horn: the handcuffs are for other jobs, the whistle is too small');
+  assert.match(logText(T), /Used Fort horn: \+20 labor points for Guarding the fort, which was 6 short \(quest "Bravery"\)/);
+  assert.match(logText(T), /Fort whistle gives \+3 labor points for Guarding the fort, but 6 are missing/);
+  // nothing blocked: nothing used
+  T.caches.boostWait = 0;
+  g.jsp = {};
+  await T._.loadJobs(true);
+  assert.equal(await T._.maybeJobBoost(), false);
+});
+
+test('balanced build (the default): points spread over duel skills, the best XP jobs\' skills and health; nothing into construction', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.skills = { open_attrPoints: 1, open_skillPoints: 3, attributes: { strength: 9, flexibility: 9, dexterity: 4, charisma: 3 }, skills: { build: 25, punch: 19, tough: 9, health: 13, dodge: 15, reflex: 11, aim: 10, shot: 4, tactic: 8, appearance: 3 } };
+    // jobs weigh different skills, like the real ones
+    const SK = { 1: { finger_dexterity: 1, hide: 1 }, 2: { endurance: 1, build: 1 }, 3: { aim: 1, hide: 1, animal: 1 }, 4: { pitfall: 1, finger_dexterity: 1, trade: 1 }, 5: { tactic: 1, aim: 1 }, 6: { hide: 1 }, 7: { endurance: 1, ride: 1 } };
+    const orig = g.JobList.getJobById;
+    g.JobList.getJobById = (id) => { const j = orig(id); return j ? Object.assign(j, { skills: SK[id] }) : j; };
+  });
+  T.state.settings.queueSlots = 1;
+  T._.setDuelRisk('balanced');
+  assert.equal(T.state.settings.skillFocus, 'balanced');
+  assert.equal(T._.skillFocusNow(), 'balanced');
+  await T.step();
+  const sv = g.skillSaved;
+  assert.equal(sv.attribute_points_used, 1);
+  assert.equal(sv.skill_points_used, 3);
+  assert.ok(!sv.skill_modifications.build, 'nothing into construction');
+  assert.match(logText(T), /balanced build/);
+  // over many levels: no single skill takes everything
+  await T._.loadSkillOverview(true);
+  const p = T._.skillPlanFor(10, 30);
+  const vals = Object.values(p.skills);
+  assert.ok(Object.keys(p.skills).length >= 5, JSON.stringify(p.skills));
+  assert.ok(Math.max.apply(null, vals) <= 12, 'no skill gets most of the points: ' + JSON.stringify(p.skills));
+  assert.ok(Object.keys(p.attrs).length >= 2, 'attribute points spread too: ' + JSON.stringify(p.attrs));
+  // ten level-ups one at a time (1 attribute + 3 skill points each), as the bot hands them out
+  T.state.balGiven = { a: {}, s: {} };
+  for (let i = 0; i < 10; i++) {
+    const lv = T._.skillPlanFor(1, 3);
+    for (const k of Object.keys(lv.attrs)) T.state.balGiven.a[k] = (T.state.balGiven.a[k] || 0) + lv.attrs[k];
+    for (const k of Object.keys(lv.skills)) T.state.balGiven.s[k] = (T.state.balGiven.s[k] || 0) + lv.skills[k];
+  }
+  const got = T.state.balGiven.s;
+  assert.ok(Object.keys(got).length >= 6 && Math.max.apply(null, Object.values(got)) <= 9, 'spread over ten levels: ' + JSON.stringify(got) + ' ' + JSON.stringify(T.state.balGiven.a));
+  const mix = T._.balancedWeights();
+  assert.ok(mix.health > 0 && mix.aim > 0 && mix.punch > 0, JSON.stringify(mix));
+});
+
+test('v1.9.3 settings: the build becomes balanced and best clothes per job go on, once; your own later choice stays', async () => {
+  const a = boot(null, { running: true, settingsVersion: 14, settings: { skillFocus: 'auto', autoEquip: false }, levelUp: { on: true, prev: { autoEquip: false } } });
+  assert.equal(a.T.state.settings.skillFocus, 'balanced');
+  assert.equal(a.T.state.settings.autoEquip, true);
+  assert.equal(a.T.state.levelUp.prev.autoEquip, true, 'stopping level up mode keeps it on');
+  const b = boot(null, { running: true, settingsVersion: 14, settings: { skillFocus: 'xp' } });
+  assert.equal(b.T.state.settings.skillFocus, 'xp', 'XP jobs stays XP jobs');
+  const c = boot(null, { running: true, settingsVersion: 15, settings: { autoEquip: false } });
+  assert.equal(c.T.state.settings.autoEquip, false, 'turned off after the update: stays off');
+});
+
+// ---------------------------------------------------------------- v1.9.4
+test('quest items are bought before the cash is banked: the $2,150 revolver at the gunsmith, then the rest deposited', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 3; // goes to bed at home (stays in town)
+    g.Character.money = 6000;
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.itemDefs[3900000] = { item_id: 3900000, name: 'Precise pepperbox revolver', type: 'right_arm', price: 2150, sell_price: 1075 };
+    g.shops = { gunsmith: { trader_inv: [{ item_id: 3900000 }], charge: 1 } };
+    g.quests = [{ id: 88, title: 'The size of the weapon... (The loser)', accepted: true, requirements: [req('Precise pepperbox revolver 0/1', 'inventory_changed', 3900000, 1)] }];
+  });
+  Object.assign(T.state.settings, { marketBuyMax: 3000, marketDayMax: 6000, bankAbove: 100 });
+  await T.step();
+  const buy = g.calls.findIndex((c) => c[1] === 'building_gunsmith' && c[2] === 'buy' && c[3].item_id === 3900000);
+  const dep = g.calls.findIndex((c) => c[1] === 'building_bank' && c[2] === 'deposit');
+  assert.ok(buy >= 0, 'bought: ' + logText(T));
+  assert.ok(dep > buy, 'deposited after buying');
+  assert.equal(g.bag[3900000], 1);
+  assert.equal(g.calls[dep][3].amount + Math.floor((3850 * 10) / 100), 3850, 'the rest (after the 10 % town share) went in');
+  assert.match(logText(T), /Bought Precise pepperbox revolver at the gunsmith for \$2,150/);
+});
+
+test('quest items: the cash for one on the shopping list stays out of the bank until it is bought; over the limit, nothing is kept', async () => {
+  const mk = (max) =>
+    boot((g) => {
+      g.Character.money = 6000;
+      g.Character.position = { x: HOME.x, y: HOME.y };
+      g.itemDefs[3900000] = { item_id: 3900000, name: 'Precise pepperbox revolver', type: 'right_arm', price: 2150, sell_price: 1075 };
+      g.shops = { gunsmith: { trader_inv: [{ item_id: 3900000 }], charge: 1 } };
+      g.quests = [{ id: 88, title: 'The size of the weapon', accepted: true, requirements: [req('Precise pepperbox revolver 0/1', 'inventory_changed', 3900000, 1)] }];
+    });
+  const a = mk();
+  Object.assign(a.T.state.settings, { marketBuyMax: 3000, marketDayMax: 6000 });
+  await a.T._.loadJobs(true);
+  await a.T._.loadQuests(true);
+  await a.T._.checkWanted(true);
+  assert.equal(a.T._.questCashNeed(), 2150);
+  const b = mk();
+  await b.T._.loadJobs(true);
+  await b.T._.loadQuests(true);
+  await b.T._.checkWanted(true);
+  assert.equal(b.T._.questCashNeed(), 0, 'over the $300 limit: not kept');
+});
+
+test('NPC duel XP: the game reports your total experience; only the gain is counted (and old wrong numbers are ignored)', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.Character.health = 440;
+    g.Character.experience = 32300;
+    g.duelData = { npcs: { arrival_delay: 0, npcs: [{ duelnpc_id: 1, npc_name: 'Anita Stone', npc_level: 12, arrival_delta: 0 }] } };
+    g.duelResults = [{ error: false, health: 440, experience: 32339, data: { duelResult: 'You won' } }];
+  });
+  T.state.settings.duelNpc = true;
+  T.state.duelHist = [{ at: Date.now(), kind: 'npc', won: true, xp: 32339, energy: 12, delta: 5 }];
+  await T._.maybeDuelNpc();
+  assert.match(logText(T), /won, \+39 XP/);
+  assert.equal(T._.duelPayoff('npc').xp, 39, 'the old 32,339 is not believed');
 });
 
 // ---------------------------------------------------------------- run

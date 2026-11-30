@@ -13,6 +13,10 @@ It does quest work, levelling, money farming, banking, sleeping, clothes and due
 > The script only does what the game's own buttons do, from inside your game tab. It doesn't send your data anywhere
 > else.
 
+> **Muse invite (from the author):** Muse is Meta's personal AI agent. Join with the invite code **`UGPOZG`** at
+> [muse.ai/join](https://muse.ai/join), then redeem it in Settings within 48 hours of joining: you and I each get
+> 1 billion Muse tokens. ⚠️ **Only 10 invite slots left.** More in [Muse invite](#10-muse-invite-code).
+
 ---
 
 ## Contents
@@ -26,6 +30,32 @@ It does quest work, levelling, money farming, banking, sleeping, clothes and due
 7. [Troubleshooting](#7-troubleshooting)
 8. [Optional: a helper character](#8-optional-a-helper-character)
 9. [For developers](#9-for-developers)
+10. [Muse invite code](#10-muse-invite-code)
+
+**New in 1.9.2 to 1.9.4:** see [What's new](#whats-new-in-192-to-194).
+
+---
+
+## What's new in 1.9.2 to 1.9.4
+
+Installed copies update themselves from this repo (Tampermonkey checks for updates). Every new switch is in
+**Settings → Main switches** and can be turned off there.
+
+- **Finish the area first:** at a quest giver, it does the quest work within 30 min of there first: jobs, turn-ins,
+  and the new quests that giver offers. Then it moves on to farther quests.
+- **Pick up map quests:** the quest givers on the minimap are asked for new quests every 6 hours. A quest you must
+  accept in person is walked to: near ones first, far ones after the current area is done.
+- **Daily orders (bonds):** up to 3 crafts and 3 NPC duels a day, even with crafting or NPC duels switched off.
+- **Opens boxes and chests:** never one that needs a key, a premium item, one a quest wants, or one above your level.
+- **Job items:** items like Strengthening Handcuffs ("+50 labor points towards …") are used when they open a job
+  a quest needs. They are never used for jobs you can already do.
+- **Best clothes per job** is on by default.
+- **Balanced skill points** (the new default): 40 % duel skills, 40 % the skills of your best XP jobs, 20 % health,
+  toughness and reflex. The points are spread over the levels and never go into Construction. Pick another build on
+  the Skills tab.
+- **Quest items are bought before banking:** in your home town it buys first, then deposits. The cash for an item
+  it can buy at home stays out of the bank, since purchases are paid from the cash you carry.
+- **Fixed:** NPC duels logged your total XP as the XP gained.
 
 ---
 
@@ -358,7 +388,8 @@ Everything the bot did, with times. **Copy log** and **Copy diagnostics** are wh
   bonuses, whatever their text says.
 - **Your own town and alliance:** never duelled.
 - **Purchases:** never over your limits (Settings → Money).
-- **Other towns' markets:** never buys there. It only buys at your home market, where you pick items up.
+- **Other towns' markets:** only offers in a town within 30 min of home (Settings → Money). It walks there to pick
+  them up. Everything else is bought at home.
 - **Stopping:** pressing Stop never cancels anything already queued.
 
 ---
@@ -389,8 +420,10 @@ To switch it on, on the **main** character:
 2. Type the helper's character name.
 3. Tick **Ask … for items**.
 
-Filling the orders on the helper's side isn't part of this script; the helper fills them by hand. Orders are capped
-at "helper orders a day" (Settings, $500 by default).
+Filling the orders on the helper's side isn't part of this script; the helper fills them by hand.
+- **Price:** orders go up at the shop price, then 2× and 4× if the game says "too low".
+- **Cash:** they're paid from the cash the main character carries, so that much is kept out of the bank.
+- **Limit:** quest-item orders are capped at "helper orders a day" (Settings, $500 by default).
 
 ---
 
@@ -417,3 +450,20 @@ page:
 
 - Moving skill points with the shaman. The Skills tab shows the plan, and you move the points in the game yourself.
 - Town-only market listings.
+
+---
+
+## 10. Muse invite code
+
+Muse is Meta's personal AI agent ([announcement](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/)).
+It runs tasks for you in its own browser.
+
+**Invite code: `UGPOZG`**
+
+1. Join at **[muse.ai/join](https://muse.ai/join)**.
+2. Within **48 hours** of joining, open **Settings** in Muse and redeem the code `UGPOZG`.
+3. You and I each get **1 billion Muse tokens**.
+
+> ⚠️ **Only 10 invite slots left.** When they're gone, the code stops working.
+
+This is my personal referral link, and I get tokens when you use it. It isn't needed for TW AutoFarm.

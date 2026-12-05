@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Offline only: this page can't load or send anything (no network at all). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TW AutoFarm report viewer</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f3f2ef;
+  --surface-1: #fcfcfb;
+  --border: #dddcd7;
+  --grid: #e9e8e4;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #77766f;
+  --series-1: #2a78d6;
+  --accent: #8a5a2b;
+  --warn-bg: #fff4dc;
+  --warn-ink: #6b4a00;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #121211;
+    --surface-1: #1a1a19;
+    --border: #34332f;
+    --grid: #2a2a27;
+    --text-primary: #f0efec;
+    --text-secondary: #c3c2b7;
+    --text-muted: #96958c;
+    --series-1: #3987e5;
+    --accent: #d9a46c;
+    --warn-bg: #3a2e12;
+    --warn-ink: #f3d79a;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-0: #121211; --surface-1: #1a1a19; --border: #34332f; --grid: #2a2a27;
+  --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+  --series-1: #3987e5; --accent: #d9a46c; --warn-bg: #3a2e12; --warn-ink: #f3d79a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root { background: var(--surface-0); color: var(--text-primary); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh; padding: 24px 16px 48px; }
+.wrap { max-width: 1040px; margin: 0 auto; }
+h1 { font-size: 24px; margin: 0 0 4px; }
+h2 { font-size: 17px; margin: 0 0 10px; }
+.sub { color: var(--text-secondary); margin: 0 0 18px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; }
+textarea { width: 100%; min-height: 150px; font: 13px/1.4 ui-monospace, Consolas, monospace; background: var(--surface-0); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+button, .btn { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+button.go { background: var(--accent); border-color: var(--accent); color: #fff; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.muted { color: var(--text-muted); font-size: 13px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.tile .k { color: var(--text-secondary); font-size: 13px; }
+.tile .v { font-size: 26px; font-weight: 650; letter-spacing: -0.01em; }
+.tile .d { color: var(--text-muted); font-size: 12px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+.bars { width: 100%; }
+.bar-row { display: grid; grid-template-columns: minmax(120px, 42%) 1fr 48px; gap: 8px; align-items: center; padding: 3px 0; position: relative; }
+.bar-row .lab { color: var(--text-secondary); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-row .track { height: 14px; position: relative; border-left: 1px solid var(--grid); }
+.bar-row .fill { height: 10px; margin-top: 2px; background: var(--series-1); border-radius: 0 4px 4px 0; min-width: 2px; }
+.bar-row .num { font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.bar-row:hover { background: var(--grid); border-radius: 6px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--text-secondary); font-weight: 600; }
+td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.t { white-space: nowrap; color: var(--text-muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; font-size: 13px; background: var(--surface-0); }
+.chip b { font-variant-numeric: tabular-nums; }
+.needs { background: var(--warn-bg); color: var(--warn-ink); border-color: transparent; }
+.needs li { margin: 2px 0; }
+details summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; margin-top: 8px; }
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+.tabs button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); }
+.loglines { font: 12.5px/1.45 ui-monospace, Consolas, monospace; max-height: 520px; overflow: auto; white-space: pre-wrap; }
+.loglines div { padding: 1px 0; border-bottom: 1px solid var(--grid); }
+.loglines .w { color: var(--warn-ink); background: var(--warn-bg); }
+.chip.on { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); }
+input[type=search] { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-0); color: var(--text-primary); min-width: 240px; }
+.hide { display: none !important; }
+@media print { .noprint { display: none !important; } .viz-root { background: #fff; } }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<div class="wrap">
+  <h1>TW AutoFarm report viewer</h1>
+  <p class="sub">Paste what <b>Copy report</b> (Report tab) or <b>Copy log</b> (Log tab) gave you. Everything stays on
+  this page: it works offline and sends nothing anywhere.</p>
+
+  <div class="card noprint" id="input">
+    <div class="tabs" role="group" aria-label="What to paste">
+      <button data-mode="report" aria-pressed="true">Report</button>
+      <button data-mode="log" aria-pressed="false">Log</button>
+    </div>
+    <textarea id="src" placeholder="Paste here (Ctrl+V)…" spellcheck="false"></textarea>
+    <div class="row">
+      <button class="go" id="show">Show</button>
+      <label class="btn">Open a .txt file<input type="file" id="file" accept=".txt,text/plain" hidden></label>
+      <button id="example">Try an example</button>
+      <span class="muted" id="msg"></span>
+    </div>
+  </div>
+
+  <div id="out"></div>
+
+  <div class="row noprint hide" id="actions">
+    <button class="go" id="save">Save as HTML</button>
+    <button id="print">Print or save as PDF</button>
+    <span class="muted">The saved file is a plain page with no script: open it in any browser, or send it to someone.</span>
+  </div>
+</div>
+</div>
+
+<script>
+'use strict';
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const n = (s) => Number(String(s || '').replace(/[^\d.-]/g, '')) || 0;
+  const fmt = (v) => Math.round(v).toLocaleString('en-US');
+  let mode = 'report';
+
+  const EXAMPLE_REPORT = [
+    'TW AutoFarm report',
+    'Summary',
+    '  Since Nov 27 13:38 (48 h 07 min, bot running 41 h 20 min)',
+    '  Level 22 → 27 (+5) · XP +14,860',
+    '  Level 28 in 1,210 XP · level 30 in 6,480 XP (~309 XP/h: ~20 h 58 min)',
+    '  Field cook skill 1 → 9',
+    '  Cash $424 → $96 · ≈ $21,950 earned · $16,300 banked (fees $640) · $4,530 to the town treasury · items sold for ~$212',
+    'Quests turned in (9)',
+    '  Nov 27 15:02 Starvation wages (Optimization of profits)',
+    '  Nov 27 19:40 Buttons (Clothes make the man)',
+    '  Nov 28 01:45 Red hand (The avenger)',
+    '  Nov 28 06:09 Trimmings (Well organized)',
+    '  Nov 28 14:20 Jack (The avenger)',
+    '  Nov 28 14:41 Reach level 25 (Education)',
+    '  Nov 28 16:15 William (The avenger)',
+    '  Nov 29 02:49 Entry test (Pinkerton Agency)',
+    '  Nov 29 11:03 Beaver traps (Three Rivers)',
+    'New quests (6)',
+    '  Nov 27 15:02 Easy money (Optimization of profits) (Saloon)',
+    '  Nov 28 01:47 Jack (The avenger) (Barkeeper)',
+    '  Nov 28 14:20 William (The avenger) (William Herson)',
+    '  Nov 28 16:15 Mill (The avenger) (William Herson)',
+    '  Nov 29 02:49 Find Siringo (Pinkerton Agency) (Sheriff)',
+    '  Nov 29 11:03 Gold search (Three Rivers) (Waupee)',
+    'Jobs done (212 runs, 610 energy)',
+    '  Hunting buffalo 15s ×46',
+    '  Construct a ranch house 15s ×38',
+    '  Harvest potatoes 15s ×27',
+    '  Feed the animals 15s ×22',
+    '  Granite mining 10m ×14',
+    '  Felling trees 10m ×12',
+    '  Catching horses 10m ×11',
+    '  Picking berries 1h ×9',
+    '  Cowboy 1h ×7',
+    '  Prospecting 1h ×6',
+    '  Trading 10m ×5',
+    '  Beaver hunt 1h ×5',
+    '  Picking tomatoes 10m ×4',
+    '  Branding cattle 1h ×3',
+    '  Coal mining 1h ×3',
+    'Items found',
+    '  Wood +21, Granite blocks +14, Beaver skin +9, Fool\'s gold +8, T-Bone-Steak +8, Berries +6, Flour +5, Coffee +5, Horse saddle bags +4, Tomato +3, Coal +3, Lasso +2, Mustang +1, Bag with a common product +1',
+    'Crafted',
+    '  Charcoal ×3, Corn flour ×3, Slice of cake ×1',
+    'Sold',
+    '  Corn flour ×4, T-Bone-Steak ×1',
+    'NPC duels',
+    '  3 won, 1 lost, +640 XP',
+    'Town construction',
+    '  General store: 14 runs',
+    '  Tailor: 6 runs',
+    'Sleep',
+    '  Slept 4 times, 2 h 10 min in all',
+    'Skill points (5)',
+    '  Nov 27 18:07 1 → Strength, 3 → Construction',
+    '  Nov 28 02:34 1 → Strength, 3 → Appearance',
+    '  Nov 28 12:06 1 → Strength, 1 → Aiming, 1 → Tactics, 1 → Appearance',
+    '  Nov 28 22:22 1 → Strength, 1 → Health points, 1 → Toughness, 1 → Animal instinct',
+    '  Nov 29 08:51 1 → Dexterity, 1 → Tactics, 1 → Construction, 1 → Aiming',
+    'Market and shops (4)',
+    '  Nov 28 01:45 Wanted 1× Black headband $80',
+    '  Nov 28 14:21 Listed 14× T-Bone-Steak $294',
+    '  Nov 28 16:15 Picked up $1,080',
+    '  Nov 29 01:23 Bought Precise pepperbox revolver $2,150 (shop)',
+    'Player duels (2)',
+    '  Nov 28 17:08 vs Opponent A (duel level 22, ~91%)',
+    '  Nov 29 14:13 vs Opponent B (duel level 24, ~87%)',
+    'Needs you',
+    '  "To the weapons (Fort battle)": Fort battle completed: 0/1',
+  ].join('\n');
+
+  const EXAMPLE_LOG = [
+    '2026-11-29 10:00:02 Started (1.9.6).',
+    '2026-11-29 10:00:05 Wearing the best clothes for Felling trees: Fancy woolly hat, Wool pants.',
+    '2026-11-29 10:00:06 Queued quests need Wood 0/4 → Felling trees 10m (~0.52 per run) · finishes a quest (~8 runs, ~40 energy)',
+    '2026-11-29 10:42:11 Turned in quest "Wood (Unforgiven)".',
+    '2026-11-29 10:42:12 Accepted new quest "Unforgiven (Unforgiven)" from Barkeeper.',
+    '2026-11-29 10:42:13 Reloading the page: refresh the quest log and bag after turning in a quest',
+    '2026-11-29 10:42:20 Page loaded (1.9.6): resuming.',
+    '2026-11-29 10:43:01 Paid $120 into the home town treasury (10% of $1200).',
+    '2026-11-29 10:43:01 Deposited $1080 in home town (fee $41).',
+    '2026-11-29 11:10:30 Duel queued against Opponent A (duel level 18, yours 22; win chance ~84%, good odds).',
+    '2026-11-29 11:12:02 Duel against Opponent A won: +96 XP, +$34.',
+    '2026-11-29 12:30:44 Skipping Hunting grizzly bears for now: danger 26% while HP is low (303/1110). Doing safer jobs first.',
+    '2026-11-29 12:31:10 Going to sleep (luxurious_apartment): out of energy (0, next job needs 1). Wake at energy ≥ 95% and HP ≥ 90%.',
+    '2026-11-29 13:50:12 Waking up early for quest work waiting: Felling trees.',
+    '2026-11-29 13:50:20 Do this one yourself: quest "To the weapons (Fort battle)": Fort battle completed: 0/1',
+    '2026-11-29 14:02:51 Error: building_quest/get_open_quests: no reply',
+    '2026-11-29 14:03:30 Crafted 3× Charcoal (Field cook skill 8 → 9).',
+    '2026-11-29 14:05:00 Sold 2× Corn flour (~$20).',
+  ].join('\n');
+
+  // ---- parsing the report ("Copy report": section titles at the left, their lines indented by two spaces)
+  function parseReport(text) {
+    const secs = [];
+    let cur = null;
+    for (const raw of text.replace(/\r/g, '').split('\n')) {
+      if (!raw.trim()) continue;
+      if (/^TW AutoFarm report\s*$/i.test(raw.trim())) continue;
+      if (/^\S/.test(raw)) {
+        cur = { h: raw.trim(), lines: [] };
+        secs.push(cur);
+      } else if (cur) cur.lines.push(raw.trim());
+    }
+    return secs;
+  }
+  const hoursOf = (s) => {
+    const m = String(s || '').match(/(?:(\d+)\s*h)?\s*(?:(\d+)\s*min)?/);
+    return m ? (Number(m[1]) || 0) + (Number(m[2]) || 0) / 60 : 0;
+  };
+  function summaryOf(lines) {
+    const o = {};
+    for (const l of lines) {
+      let m;
+      if ((m = l.match(/^Since (.+?) \((.+?)(?:, bot running (.+))?\)$/))) {
+        o.since = m[1];
+        o.span = m[2];
+        o.spanH = hoursOf(m[2]);
+        o.running = m[3] || '';
+        o.runH = hoursOf(m[3]);
+      } else if (/^Level \d+ in /.test(l)) {
+        o.levelNext = l;
+        if ((m = l.match(/~([\d,]+) XP\/h/))) o.xph = n(m[1]);
+      } else if ((m = l.match(/^Level (\d+)(?: → (\d+) \(\+(\d+)\))?/))) {
+        o.lv0 = Number(m[1]);
+        o.lv1 = Number(m[2] || m[1]);
+        o.lvUp = Number(m[3] || 0);
+        if ((m = l.match(/XP \+([\d,]+)/))) o.xp = n(m[1]);
+      } else if ((m = l.match(/^Cash \$([\d,]+) → \$([\d,]+)/))) {
+        o.cash0 = n(m[1]);
+        o.cash1 = n(m[2]);
+        if ((m = l.match(/≈ \$([\d,]+) earned/))) o.earned = n(m[1]);
+        if ((m = l.match(/\$([\d,]+) banked/))) o.banked = n(m[1]);
+        if ((m = l.match(/fees \$([\d,]+)/))) o.fees = n(m[1]);
+        if ((m = l.match(/\$([\d,]+) to the town treasury/))) o.town = n(m[1]);
+        if ((m = l.match(/items sold for ~\$([\d,]+)/))) o.sold = n(m[1]);
+      } else if ((m = l.match(/^(.+?) skill (\d+)(?: → (\d+))?$/))) {
+        o.prof = m[1];
+        o.prof0 = Number(m[2]);
+        o.prof1 = Number(m[3] || m[2]);
+      }
+    }
+    return o;
+  }
+  const timed = (l) => {
+    const m = l.match(/^((?:[A-Z][a-z]{2} \d{1,2} )?\d{1,2}:\d{2}) (.+)$/);
+    return m ? { t: m[1], text: m[2] } : { t: '', text: l };
+  };
+  const countList = (line, sep) =>
+    line
+      .split(/,\s+(?=[^,]+\s[+×]\d)/)
+      .map((p) => {
+        const m = p.trim().match(sep === '+' ? /^(.+?)\s\+(\d[\d,]*)$/ : /^(.+?)\s×(\d[\d,]*)$/);
+        return m ? { name: m[1], v: n(m[2]) } : null;
+      })
+      .filter(Boolean);
+
+  // ---- building blocks
+  const tile = (k, v, d) => '<div class="tile"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div>' + (d ? '<div class="d">' + esc(d) + '</div>' : '') + '</div>';
+  function bars(rows, unit, limit) {
+    const top = rows.slice().sort((a, b) => b.v - a.v).slice(0, limit || 15);
+    const max = Math.max(1, ...top.map((r) => r.v));
+    const total = rows.reduce((a, r) => a + r.v, 0);
+    let h = '<div class="bars" role="list">';
+    for (const r of top) {
+      const pct = total ? Math.round((r.v / total) * 100) : 0;
+      h += '<div class="bar-row" role="listitem" title="' + esc(r.name + ': ' + fmt(r.v) + ' ' + unit + ' (' + pct + '% of all)') + '"><span class="lab">' + esc(r.name) + '</span><span class="track"><span class="fill" style="display:block;width:' + ((r.v / max) * 100).toFixed(1) + '%"></span></span><span class="num">' + fmt(r.v) + '</span></div>';
+    }
+    h += '</div>';
+    if (rows.length > top.length) h += '<div class="muted">Top ' + top.length + ' of ' + rows.length + '.</div>';
+    h += '<details><summary>Show as a table (' + rows.length + ')</summary><table><tr><th>Name</th><th style="text-align:right">' + esc(unit) + '</th></tr>' + rows.slice().sort((a, b) => b.v - a.v).map((r) => '<tr><td>' + esc(r.name) + '</td><td class="n">' + fmt(r.v) + '</td></tr>').join('') + '</table></details>';
+    return h;
+  }
+  const timedTable = (lines) => '<table>' + lines.map((l) => { const x = timed(l); return '<tr><td class="t">' + esc(x.t) + '</td><td>' + esc(x.text) + '</td></tr>'; }).join('') + '</table>';
+  const card = (title, body) => '<div class="card"><h2>' + esc(title) + '</h2>' + body + '</div>';
+
+  function renderReport(text) {
+    const secs = parseReport(text);
+    if (!secs.length) return '';
+    const get = (re) => secs.find((s) => re.test(s.h));
+    const used = new Set();
+    const take = (re) => {
+      const s = get(re);
+      if (s) used.add(s);
+      return s;
+    };
+    const sum = take(/^Summary$/i);
+    const S = summaryOf(sum ? sum.lines : []);
+    const jobsSec = take(/^Jobs done/i);
+    const jobs = jobsSec ? jobsSec.lines.map((l) => { const m = l.match(/^(.+?)\s×(\d[\d,]*)$/); return m ? { name: m[1], v: n(m[2]) } : null; }).filter(Boolean) : [];
+    const jm = jobsSec && jobsSec.h.match(/\((\d[\d,]*) runs?, (\d[\d,]*) energy\)/);
+    const runs = jm ? n(jm[1]) : jobs.reduce((a, r) => a + r.v, 0);
+    const energy = jm ? n(jm[2]) : 0;
+    const qDone = take(/^Quests turned in/i);
+    const qNew = take(/^New quests/i);
+    const items = take(/^Items found/i);
+    const crafted = take(/^Crafted$/i);
+    const sold = take(/^Sold$/i);
+    const needs = take(/^Needs you/i);
+
+    let h = '';
+    h += '<h2 style="margin-top:8px">' + esc(S.since ? 'Since ' + S.since + ' · ' + S.span + (S.running ? ' (bot running ' + S.running + ')' : '') : 'Report') + '</h2>';
+    // headline numbers
+    const tiles = [];
+    if (S.lv0) tiles.push(tile('Level', S.lvUp ? S.lv0 + ' → ' + S.lv1 : String(S.lv0), S.lvUp ? '+' + S.lvUp + ' level' + (S.lvUp > 1 ? 's' : '') : 'no level-up yet'));
+    if (S.xp != null) tiles.push(tile('XP gained', '+' + fmt(S.xp), S.runH ? '~' + fmt(S.xp / S.runH) + ' XP per hour running' : S.spanH ? '~' + fmt(S.xp / S.spanH) + ' XP per hour' : ''));
+    if (S.earned != null) tiles.push(tile('Money earned', '$' + fmt(S.earned), S.spanH ? '~$' + fmt(S.earned / S.spanH) + ' per hour' : ''));
+    if (S.banked != null) tiles.push(tile('Banked', '$' + fmt(S.banked), (S.fees ? 'fees $' + fmt(S.fees) : '') + (S.town ? (S.fees ? ' · ' : '') + '$' + fmt(S.town) + ' to the town' : '')));
+    if (qDone) tiles.push(tile('Quests turned in', String(qDone.lines.length), qNew ? qNew.lines.length + ' new accepted' : ''));
+    if (runs) tiles.push(tile('Job runs', fmt(runs), energy ? fmt(energy) + ' energy used' : ''));
+    if (S.prof) tiles.push(tile(S.prof + ' skill', S.prof1 !== S.prof0 ? S.prof0 + ' → ' + S.prof1 : String(S.prof0), ''));
+    if (tiles.length) h += '<div class="tiles">' + tiles.join('') + '</div>';
+    if (S.levelNext) h += '<p class="muted" style="margin-top:-6px">' + esc(S.levelNext) + '</p>';
+
+    if (needs && needs.lines.length) h += '<div class="card needs"><h2>Needs you</h2><ul>' + needs.lines.map((l) => '<li>' + esc(l) + '</li>').join('') + '</ul></div>';
+
+    const left = [];
+    if (jobs.length) left.push(card('Jobs done: runs per job', bars(jobs, 'runs', 15)));
+    if (items) {
+      const it = countList(items.lines.join(', '), '+');
+      if (it.length) left.push(card('Items found', bars(it, 'found', 15)));
+    }
+    if (left.length) h += '<div class="grid2">' + left.join('') + '</div>';
+
+    const qs = [];
+    if (qDone) qs.push(card(qDone.h, timedTable(qDone.lines)));
+    if (qNew) qs.push(card(qNew.h, timedTable(qNew.lines)));
+    if (qs.length) h += '<div class="grid2">' + qs.join('') + '</div>';
+
+    const small = [];
+    for (const [sec, label] of [[crafted, 'Crafted'], [sold, 'Sold']]) {
+      if (!sec) continue;
+      const list = countList(sec.lines.join(', '), '×');
+      small.push(card(label, '<div class="chips">' + list.map((x) => '<span class="chip">' + esc(x.name) + ' <b>×' + fmt(x.v) + '</b></span>').join('') + '</div>'));
+    }
+    if (small.length) h += '<div class="grid2">' + small.join('') + '</div>';
+
+    // everything else, as it came
+    for (const s of secs) {
+      if (used.has(s)) continue;
+      const hasTimes = s.lines.some((l) => /^(?:[A-Z][a-z]{2} \d{1,2} )?\d{1,2}:\d{2} /.test(l));
+      h += card(s.h, hasTimes ? timedTable(s.lines) : '<div>' + s.lines.map((l) => '<div>' + esc(l) + '</div>').join('') + '</div>');
+    }
+    if (sum) h += '<details class="card"><summary>Summary lines as the bot wrote them</summary>' + sum.lines.map((l) => '<div class="muted">' + esc(l) + '</div>').join('') + '</details>';
+    return h;
+  }
+
+  // ---- the log ("Copy log": "YYYY-MM-DD HH:MM:SS message" per line)
+  const KINDS = [
+    ['Problems', /\b(error|could not|did not|failed|refused|invalid session|skipping|waits?\b|not depositing|do this one yourself)/i],
+    ['Quests', /quest/i],
+    ['Jobs', /^Queued|XP grind|construction/i],
+    ['Money', /deposit|treasury|sold|listed|bought|market|\$\d/i],
+    ['Duels', /duel/i],
+    ['Sleep', /sleep|waking|wake/i],
+    ['Clothes', /wearing|clothes|horse/i],
+    ['Page', /reload|page loaded|started|stopped|another game tab/i],
+  ];
+  function renderLog(text) {
+    const lines = text.replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const m = l.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+(.*)$/);
+      return m ? { d: m[1], t: m[2], m: m[3] } : { d: '', t: '', m: l };
+    });
+    if (!lines.length) return '';
+    const kindOf = (m) => KINDS.filter((k) => k[1].test(m)).map((k) => k[0]);
+    lines.forEach((l) => (l.k = kindOf(l.m)));
+    const counts = KINDS.map((k) => [k[0], lines.filter((l) => l.k.indexOf(k[0]) >= 0).length]);
+    // activity per hour
+    const perHour = {};
+    for (const l of lines) if (l.d) perHour[l.d + ' ' + l.t.slice(0, 2) + ':00'] = (perHour[l.d + ' ' + l.t.slice(0, 2) + ':00'] || 0) + 1;
+    const hours = Object.keys(perHour).sort().map((k) => ({ name: k, v: perHour[k] }));
+    let h = '<div class="tiles">' + tile('Log lines', fmt(lines.length), lines[0].d ? lines[0].d + ' ' + lines[0].t.slice(0, 5) + ' → ' + lines[lines.length - 1].d + ' ' + lines[lines.length - 1].t.slice(0, 5) : '') + counts.filter((c) => c[1]).slice(0, 5).map((c) => tile(c[0], fmt(c[1]), 'lines')).join('') + '</div>';
+    h += '<div class="card"><h2>Read the log</h2><div class="row noprint" style="margin-top:0;margin-bottom:10px"><input type="search" id="q" placeholder="Search (e.g. deposit, duel, quest name)…">' +
+      '<span class="chip on" data-k="">All</span>' + counts.filter((c) => c[1]).map((c) => '<span class="chip" data-k="' + esc(c[0]) + '">' + esc(c[0]) + ' <b>' + c[1] + '</b></span>').join('') + '</div>' +
+      '<div class="loglines" id="ll">' + lines.map((l, i) => '<div data-i="' + i + '" class="' + (l.k.indexOf('Problems') >= 0 ? 'w' : '') + '">' + esc((l.d ? l.d.slice(5) + ' ' + l.t + '  ' : '') + l.m) + '</div>').join('') + '</div></div>';
+    if (hours.length > 1) h += card('Log lines per hour (how busy it was)', bars(hours.slice().reverse(), 'lines', 24));
+    setTimeout(() => wireLog(lines), 0);
+    return h;
+  }
+  function wireLog(lines) {
+    const q = $('q');
+    const box = $('ll');
+    if (!q || !box) return;
+    let kind = '';
+    const apply = () => {
+      const s = q.value.trim().toLowerCase();
+      for (const el of box.children) {
+        const l = lines[Number(el.dataset.i)];
+        const ok = (!kind || l.k.indexOf(kind) >= 0) && (!s || l.m.toLowerCase().indexOf(s) >= 0);
+        el.classList.toggle('hide', !ok);
+      }
+    };
+    q.addEventListener('input', apply);
+    for (const c of document.querySelectorAll('.chip[data-k]')) {
+      c.addEventListener('click', () => {
+        kind = c.dataset.k;
+        document.querySelectorAll('.chip[data-k]').forEach((x) => x.classList.toggle('on', x === c));
+        apply();
+      });
+    }
+  }
+
+  // ---- page wiring
+  function show() {
+    const text = $('src').value;
+    if (!text.trim()) {
+      $('msg').textContent = 'Paste a report or a log first.';
+      return;
+    }
+    const looksLog = /^\s*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} /.test(text);
+    if (looksLog && mode === 'report') setMode('log');
+    if (!looksLog && mode === 'log' && /^\s*(TW AutoFarm report|Summary)\s*$/m.test(text)) setMode('report');
+    const html = mode === 'log' ? renderLog(text) : renderReport(text);
+    $('out').innerHTML = html || card('Nothing to show', '<p>That doesn\'t look like ' + (mode === 'log' ? 'a copied log' : 'a copied report') + '. Use <b>Copy ' + mode + '</b> in the panel and paste it as it is.</p>');
+    $('actions').classList.toggle('hide', !html);
+    $('msg').textContent = '';
+  }
+  function setMode(m) {
+    mode = m;
+    document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+  }
+  document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  $('show').addEventListener('click', show);
+  $('example').addEventListener('click', () => {
+    $('src').value = mode === 'log' ? EXAMPLE_LOG : EXAMPLE_REPORT;
+    show();
+  });
+  $('file').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => {
+      $('src').value = String(r.result || '');
+      show();
+    };
+    r.readAsText(f);
+  });
+  $('print').addEventListener('click', () => window.print());
+  // report.html#example / #example-log: opens with the example shown
+  if (/^#example/.test(location.hash)) {
+    setMode(location.hash === '#example-log' ? 'log' : 'report');
+    $('src').value = mode === 'log' ? EXAMPLE_LOG : EXAMPLE_REPORT;
+    show();
+  }
+  $('save').addEventListener('click', () => {
+    const css = document.querySelector('style').textContent;
+    const title = mode === 'log' ? 'TW AutoFarm log' : 'TW AutoFarm report';
+    const body = $('out').innerHTML.replace(/<input[^>]*>/g, '');
+    const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + title + '</title><style>' + css + '</style></head><body><div class="viz-root"><div class="wrap"><h1>' + title + '</h1><p class="sub">Saved ' + new Date().toLocaleString() + ' with the TW AutoFarm report viewer.</p>' + body + '</div></div></body></html>';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([page], { type: 'text/html' }));
+    a.download = (mode === 'log' ? 'tw-autofarm-log-' : 'tw-autofarm-report-') + new Date().toISOString().slice(0, 10) + '.html';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 1000);
+  });
+})();
+</script>
+</body>
+</html>

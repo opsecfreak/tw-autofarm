@@ -375,6 +375,10 @@ A summary since the report started:
 
 **Copy report** puts it on your clipboard, and **Start a new report** resets it.
 
+**HTML reports:** paste a copied report or log into the offline [report viewer](docs/report.html) (download it and
+open it in your browser) for charts, per-hour rates and a searchable log, then **Save as HTML**. See the
+[HTML reports](https://github.com/opsecfreak/tw-autofarm/wiki/HTML-Reports) wiki page.
+
 ### Settings
 
 ![Settings tab](docs/img/settings.png)

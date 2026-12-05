@@ -2,7 +2,6 @@
 // @name         TW AutoFarm - quest items, XP grind, task chain
 // @namespace    twaf.local
 // @version      1.9.6
-// @homepageURL  https://github.com/opsecfreak/tw-autofarm
 // @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
 // @downloadURL  https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
 // @description  Reads your open quests, farms the items they need at the right jobs, crafts for your profession, grinds XP when nothing is needed, sleeps when out of energy or hurt, and keeps a report of everything it did while you were away.

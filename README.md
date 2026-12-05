@@ -5,12 +5,12 @@ to the game page and plays your character for you, so you can leave it running a
 
 It does quest work, levelling, money farming, banking, sleeping, clothes and duels.
 
-**📖 [Read the wiki](https://github.com/opsecfreak/tw-autofarm/wiki):**
-[Installation](https://github.com/opsecfreak/tw-autofarm/wiki/Installation) ·
-[Getting started](https://github.com/opsecfreak/tw-autofarm/wiki/Getting-Started) ·
-[Features](https://github.com/opsecfreak/tw-autofarm/wiki/Features) ·
-[Safety and open source](https://github.com/opsecfreak/tw-autofarm/wiki/Safety-and-Open-Source) ·
-[FAQ](https://github.com/opsecfreak/tw-autofarm/wiki/Troubleshooting-and-FAQ)
+**📖 [Read the wiki](../../wiki):**
+[Installation](../../wiki/Installation) ·
+[Getting started](../../wiki/Getting-Started) ·
+[Features](../../wiki/Features) ·
+[Safety and open source](../../wiki/Safety-and-Open-Source) ·
+[FAQ](../../wiki/Troubleshooting-and-FAQ)
 
 ![The AutoFarm button and panel in the game page](docs/img/overview.png)
 
@@ -20,9 +20,6 @@ It does quest work, levelling, money farming, banking, sleeping, clothes and due
 > The script only does what the game's own buttons do, from inside your game tab. It doesn't send your data anywhere
 > else.
 
-> **Muse invite (from the author):** Muse is Meta's personal AI agent. Join with the invite code **`UGPOZG`** at
-> [muse.ai/join](https://muse.ai/join), then redeem it in Settings within 48 hours of joining: you and I each get
-> 1 billion Muse tokens. ⚠️ **Only 10 invite slots left.** More in [Muse invite](#10-muse-invite-code).
 
 ---
 
@@ -37,7 +34,6 @@ It does quest work, levelling, money farming, banking, sleeping, clothes and due
 7. [Troubleshooting](#7-troubleshooting)
 8. [Optional: a helper character](#8-optional-a-helper-character)
 9. [For developers](#9-for-developers)
-10. [Muse invite code](#10-muse-invite-code)
 
 **New in 1.9.2 to 1.9.6:** see [What's new](#whats-new-in-192-to-196).
 
@@ -106,7 +102,7 @@ Without this, the script installs but never runs.
 
 **Easiest way (one click):**
 
-1. Open this link: **[Install TW AutoFarm](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js)**.
+1. Open this link: **[Install TW AutoFarm](../../raw/main/tw-autofarm.user.js)**.
 2. Tampermonkey opens an install page. Press **Install**.
 
 **Manual way, if the link only shows text:**
@@ -377,7 +373,7 @@ A summary since the report started:
 
 **HTML reports:** paste a copied report or log into the offline [report viewer](docs/report.html) (download it and
 open it in your browser) for charts, per-hour rates and a searchable log, then **Save as HTML**. See the
-[HTML reports](https://github.com/opsecfreak/tw-autofarm/wiki/HTML-Reports) wiki page.
+[HTML reports](../../wiki/HTML-Reports) wiki page.
 
 ### Settings
 
@@ -480,20 +476,3 @@ Free and open source under the [MIT License](LICENSE): use it, change it and sha
 
 - Moving skill points with the shaman. The Skills tab shows the plan, and you move the points in the game yourself.
 - Town-only market listings.
-
----
-
-## 10. Muse invite code
-
-Muse is Meta's personal AI agent ([announcement](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/)).
-It runs tasks for you in its own browser.
-
-**Invite code: `UGPOZG`**
-
-1. Join at **[muse.ai/join](https://muse.ai/join)**.
-2. Within **48 hours** of joining, open **Settings** in Muse and redeem the code `UGPOZG`.
-3. You and I each get **1 billion Muse tokens**.
-
-> ⚠️ **Only 10 invite slots left.** When they're gone, the code stops working.
-
-This is my personal referral link, and I get tokens when you use it. It isn't needed for TW AutoFarm.

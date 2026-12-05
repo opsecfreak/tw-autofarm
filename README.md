@@ -468,6 +468,10 @@ page:
 | `&tab=duels` | shows a tab |
 | `&sec=money` | opens a Settings section |
 
+### License
+
+Free and open source under the [MIT License](LICENSE): use it, change it and share it, keeping the copyright notice.
+
 ### Not built yet
 
 - Moving skill points with the shaman. The Skills tab shows the plan, and you move the points in the game yourself.

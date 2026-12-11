@@ -126,6 +126,7 @@ function makeGame() {
   const Ajax = {
     remoteCallMode(win, action, params, cb) {
       calls.push(['mode', win, action, params]);
+      if (/sheriff/.test(win) && g.sheriff) return cb(g.sheriff('mode', win, action, params));
       if (win === 'work' && action === 'index') return cb(workIndex());
       if (win === 'building_quest' && action === 'get_open_quests') return cb({ quests: g.quests, capacity: 30 });
       if (win === 'building_quest' && action === '') return cb({ questEmployer: g.saloon || [] });
@@ -139,6 +140,7 @@ function makeGame() {
     },
     remoteCall(win, action, params, cb) {
       calls.push(['call', win, action, params]);
+      if (/sheriff/.test(win) && g.sheriff) return cb(g.sheriff('call', win, action, params));
       if (win === 'task' && action === 'cancel') {
         TaskQueue.queue.shift();
         return cb({ tasks: { 0: {} }, queue: [] });
@@ -193,7 +195,32 @@ function makeGame() {
         return cb({ error: false, msg: { changes, effects: [{ type: 'content', items: res.items }] } });
       }
       if (win === 'skill' && action === 'save_skill_changes') {
-        g.skillSaved = JSON.parse(params.data);
+        const d = typeof params.data === 'string' ? JSON.parse(params.data) : params.data;
+        if (params.modifier !== 'add') {
+          g.shamanCalls = (g.shamanCalls || []).concat([{ modifier: params.modifier, d }]);
+          if (g.shamanReply) {
+            const rr = g.shamanReply(params, d);
+            if (rr) return cb(rr);
+          }
+          const m = d.skill_modifications || {};
+          let n = 0;
+          for (const k of Object.keys(m)) {
+            const v = Number(m[k]);
+            if (Math.sign(v) !== (g.shamanSign || -1)) return cb({ error: true, msg: 'Invalid skill change' });
+            g.skills.skills[k] -= Math.abs(v);
+            n += Math.abs(v);
+          }
+          g.skills.open_skillPoints = (g.skills.open_skillPoints || 0) + n;
+          Character.money -= 50 * n;
+          return cb({ error: false, msg: 'The shaman did it' });
+        }
+        g.skillSaved = d;
+        g.skillSaves = (g.skillSaves || []).concat([d]);
+        if (g.applySkills && g.skills) {
+          for (const k of Object.keys(d.skill_modifications || {})) g.skills.skills[k] = (g.skills.skills[k] || 0) + d.skill_modifications[k];
+          g.skills.open_skillPoints -= d.skill_points_used || 0;
+          g.skills.open_attrPoints -= d.attribute_points_used || 0;
+        }
         return cb({ error: false, msg: 'saved' });
       }
       if (/^building_(tailor|gunsmith)$/.test(win) && action === 'buy') {
@@ -220,7 +247,8 @@ function makeGame() {
         return cb({ error: false, msg: { money: 0 } });
       }
       if (win === 'building_market' && action === 'putup') return cb({ error: false, msg: { costs: 3 } });
-      if (win === 'building_general' && action === 'sell') {
+      if (/^building_(general|tailor|gunsmith)$/.test(win) && action === 'sell') {
+        if (g.shopRefuse && g.shopRefuse(win)) return cb({ error: true, msg: 'This trader does not buy that' });
         const it = g.itemDefs[params.item_id];
         bag[params.item_id] -= params.count;
         Character.money += params.count * it.sell_price;
@@ -318,8 +346,10 @@ function boot(setup, presaved) {
   T.state.settings.addTimeoutSec = 1;
   T.state.settings.farNight = false; // tests must not depend on the time of day
   T.state.settings.meetHourUtc = -1; // (the daily meeting neither)
-  // The public copy ships with the helper off and unnamed; the helper tests run with one named HelperChar.
-  Object.assign(T.state.settings, { helperAsk: true, helperName: "HelperChar" });
+  T.state.settings.shamanAuto = false; // (nor automatic skill shifts: the v1.9.7 tests switch them on)
+  if (!presaved) Object.assign(T.state.settings, { helperAsk: true, helperName: 'HelperChar' }); // (the public defaults have no helper)
+  T.state.settings.dropCheckMs = 0; // (v2.1.3: no wait after queueing; the drop test switches it on)
+  if (!presaved) Object.assign(T.state, { fresh: false, profile: 'kept' }); // (v2.1.5: no level profile; the profile test sets it)
   // Crafting is off by default since v1.4 (quests only); the crafting tests switch it back on.
   if (g.craftOn) Object.assign(T.state.settings, { autoCraft: true, farmMaterials: true, craftSharePct: 25, learnRecipes: true });
   return { g, T };
@@ -394,6 +424,7 @@ test('out of energy: sleeps at the home-town hotel in the best room', async () =
 
 test('sleeping: waits, then wakes at the target with the game\'s cancel request', async () => {
   const { g, T } = boot((g) => (g.Character.energy = 3));
+  T.state.settings.wakeGrindPct = 0; // v2.0.5: the full wake levels (the early wake for the XP grind has its own test)
   await T.step();
   g.Character.energy = 100; // 67 % < 95 %
   await T.step();
@@ -767,7 +798,7 @@ test('order: default does the quest with one thing left first; "my order" follow
   assert.deepEqual(queued(b.g), ['Picking berries@3600'], 'my order: berries quest is first on my list');
 });
 
-// ---------------------------------------------------------------- from live diagnostics (a level-18 character)
+// ---------------------------------------------------------------- from the live diagnostics (level 18)
 ITEMS[2110] = 'Bale of cotton';
 ITEMS[2111] = 'Pig';
 JOBS[10] = ['Tending pigs', 20, 0, [dur(15, 1, 5, 16, [[2111, 27]]), dur(600, 5, 22, 72, [[2111, 153]])], 57]; // no 1 h run yet
@@ -826,6 +857,7 @@ test('wake my own sleeps: on by default, wakes at the wake levels only; off leav
     g.Character.health = 200;
   });
   r.T.state.settings.wakeMySleeps = true;
+  r.T.state.settings.wakeGrindPct = 0; // v2.0.5: the full wake levels
   await r.T.step();
   assert.equal(r.g.calls.filter((c) => c[2] === 'cancel').length, 0, 'on, HP 43 %: keeps sleeping');
   // on, rested enough: woken with the game's cancel request
@@ -1525,7 +1557,7 @@ test('selling: only products nothing needs, keeping 3 of each, only in the home 
   assert.equal(b.g.calls.filter((c) => c[2] === 'sell').length, 0);
 });
 
-test('clothes follow the running job (labor points count when a job starts), then back to normal; small item ids', async () => {
+test('v2.0.3 clothes go on BEFORE a job starts (the game reads them at the start), the next task\'s while one runs; then back to normal; small item ids', async () => {
   const { g, T } = boot((g) => {
     g.Character.energy = 150;
     g.itemDefs[3001000] = { item_id: 3001000, name: 'Old hat', type: 'head' };
@@ -1537,17 +1569,26 @@ test('clothes follow the running job (labor points count when a job starts), the
     g.bag[3002000] = 1;
     g.bag[12000] = 1;
     g.bestSet[7] = [3002000, 12000]; // Tending cotton
+    g.itemDefs[3003000] = { item_id: 3003000, name: 'Straw hat', type: 'head' };
+    g.bag[3003000] = 1;
+    g.bestSet[1] = [3003000]; // Tending pigs
   });
   T.state.settings.autoEquip = true;
   T.state.settings.queueSlots = 1;
   await T.step();
   assert.deepEqual(queued(g), ['Tending cotton@3600']);
-  assert.equal(g.calls.filter((c) => c[0] === 'carry').length, 0, 'no clothes change when queueing');
-  await T.step(); // the job is running now
-  assert.deepEqual(g.calls.filter((c) => c[0] === 'carry').map((c) => c[1]), [3002000, 12000], 'job clothes on while it runs');
+  const carries = () => g.calls.filter((c) => c[0] === 'carry').map((c) => c[1]);
+  assert.deepEqual(carries(), [3002000, 12000], 'job clothes on when it is queued');
+  const firstCarry = g.calls.findIndex((c) => c[0] === 'carry');
+  const add = g.calls.findIndex((c) => c[0] === 'add');
+  assert.ok(firstCarry >= 0 && firstCarry < add, 'before the job went into the empty queue (it starts at once)');
   await T.step();
-  assert.equal(g.calls.filter((c) => c[0] === 'carry').length, 2, 'same job: no change');
+  assert.equal(carries().length, 2, 'same job: no change');
   assert.match(logText(T), /Wearing the best clothes for Tending cotton: Farmer hat, Rifle\./);
+  // a second job queued behind the running one: its clothes go on now, while the first one runs
+  g.TaskQueue.queue.push(g.TaskJob(1, 1000, 1000, 600));
+  await T._.dressForQueue(g.TaskQueue.queue);
+  assert.deepEqual(carries().slice(2), [3003000], 'Straw hat for Tending pigs before it starts');
   T.state.settings.autoEquip = true;
   g.TaskQueue.queue = [];
   T.state.settings.queueSlots = 0;
@@ -1818,6 +1859,7 @@ test('plan ahead: lists crafting and the next jobs in order, and changes nothing
   await T._.loadMap();
   await T._.loadQuests();
   await T._.loadCraft(true);
+  Object.assign(T.state.settings, { duelNpc: false, duelPlayers: false }); // (v2.0.9: on by default)
   const before = JSON.stringify({ idx: T.state.idx, log: T.state.log.length, q: g.TaskQueue.queue.length, calls: g.calls.length });
   const plan = T._.planAhead();
   assert.equal(JSON.stringify({ idx: T.state.idx, log: T.state.log.length, q: g.TaskQueue.queue.length, calls: g.calls.length }), before, 'nothing changed');
@@ -1826,12 +1868,11 @@ test('plan ahead: lists crafting and the next jobs in order, and changes nothing
   assert.equal(plan.length, 1 + 4, 'crafting + 4 queue slots: ' + plan.join(' | '));
 });
 
-test('NPC duels (on): in town, lowest ready NPC, in the duel set; a lost duel pauses them for 6 hours', async () => {
+test('NPC duels (on): a duel session in town with the queue empty: duel set on, the lowest ready NPC one after the other; a lost duel pauses them for 6 hours', async () => {
   const { g, T } = boot((g) => {
     g.Character.position = { x: HOME.x, y: HOME.y };
     g.Character.energy = 150;
     g.Character.health = 440;
-    g.TaskQueue.queue = [Object.assign(g.TaskSleep(55, 'cubby'), { queueId: 5 })];
     g.duelData = { npcs: { arrival_delay: 0, npcs: [{ duelnpc_id: 2, npc_name: 'Big Joe', npc_level: 30, arrival_delta: 0 }, { duelnpc_id: 1, npc_name: 'Drunk', npc_level: 12, arrival_delta: 0 }] } };
     g.duelResults = [{ error: false, health: 400, experience: 35, data: { duelResult: 'You won' } }, { error: false, health: 380, attacker_died: true, data: { duelResult: 'You lost' } }];
     g.itemDefs[3001000] = { item_id: 3001000, name: 'Old hat', type: 'head' };
@@ -1840,20 +1881,20 @@ test('NPC duels (on): in town, lowest ready NPC, in the duel set; a lost duel pa
     g.bag[3003000] = 1;
     g.bestSkillSet = [3003000];
   });
-  T.state.settings.duelNpc = true;
+  Object.assign(T.state.settings, { duelNpc: true, duelPlayers: false, autoEquip: false });
   T.state.defaultWear = { head: 3001000 };
-  await T.step();
+  await T._.duelStep([]);
   const fights = g.calls.filter((c) => c[2] === 'duel_npc');
-  assert.deepEqual(fights.map((c) => c[3]), [{ duelnpc_id: 1 }], 'the level 12 NPC, not the level 30 one');
-  assert.deepEqual(g.calls.filter((c) => c[0] === 'carry').map((c) => c[1]), [3003000, 3001000], 'duel hat on, normal hat back');
+  assert.deepEqual(fights.map((c) => c[3]), [{ duelnpc_id: 1 }, { duelnpc_id: 1 }], 'the level 12 NPC (not the level 30 one), one after the other');
+  assert.deepEqual(g.calls.filter((c) => c[0] === 'carry').map((c) => c[1]), [3003000, 3001000], 'duel hat on before the first, normal hat back after the last');
   assert.equal(T.state.report.duels.won, 1);
-  T.caches.duelWait = 0;
-  await T.step();
   assert.equal(T.state.report.duels.lost, 1);
-  T.caches.duelWait = 0;
-  await T.step();
-  assert.equal(g.calls.filter((c) => c[2] === 'duel_npc').length, 2, 'paused after the loss');
+  assert.match(logText(T), /Duel time: saloon NPC duels/);
   assert.match(logText(T), /lost, no NPC duels for 6 hours/);
+  assert.equal(T.state.duelSess, null, 'session over');
+  T.caches.duelSessWait = 0;
+  await T._.duelStep([]);
+  assert.equal(g.calls.filter((c) => c[2] === 'duel_npc').length, 2, 'paused after the loss');
 });
 
 test('clothes between jobs: the duel set when you choose it', async () => {
@@ -2054,7 +2095,7 @@ test('items: a quest asks to wear a headband that is in the bag -> put on and ke
   assert.equal(g.worn.head, 2105000, 'kept on for the quest');
 });
 
-test('clothes: the fastest horse for walks (your own walk too)', async () => {
+test('clothes: the fastest horse for walks, on before the walk starts (your own walk too)', async () => {
   const { g, T } = boot((g) => {
     g.bagList = true;
     g.itemDefs[604000] = { item_id: 604000, name: 'Donkey', type: 'animal', speed: 0.9 };
@@ -2063,11 +2104,12 @@ test('clothes: the fastest horse for walks (your own walk too)', async () => {
     g.worn.animal = 604000;
     g.bag[605000] = 1;
     g.bag[607000] = 1;
-    g.TaskQueue.queue = [Object.assign(g.TaskWalk('grandpa', 'questgiver', 1500, 1000), { queueId: 9001 })];
+    // a job runs now; your walk comes next
+    g.TaskQueue.queue = [Object.assign(g.TaskJob(7, 1000, 1000, 600), { queueId: 9000 }), Object.assign(g.TaskWalk('grandpa', 'questgiver', 1500, 1000), { queueId: 9001 })];
   });
   T.state.settings.autoEquip = true;
-  await T.step();
-  assert.equal(g.worn.animal, 605000, 'Mustang (0.6) for the walk');
+  await T._.dressForQueue(g.TaskQueue.queue);
+  assert.equal(g.worn.animal, 605000, 'Mustang (0.6) on before the walk starts');
   g.TaskQueue.queue = [];
   g.Character.energy = 0;
   await T.step();
@@ -2397,6 +2439,7 @@ test('far trips: the sword master spot is found by name, and the trip waits for 
   });
   T.state.settings.queueSlots = 1;
   T.state.settings.workOnTheWay = false;
+  T.state.settings.farTrips = 'away'; // v2.0.0: the default is 'always'
   await T.step();
   const sw = T._.farGoals().find((x) => x.id === 'sword');
   assert.equal(sw.key, '14', 'found at location 14');
@@ -2406,7 +2449,7 @@ test('far trips: the sword master spot is found by name, and the trip waits for 
   T._.setAway(3);
   await T.step();
   assert.equal(T.state.trip && T.state.trip.goal, 'sword');
-  assert.deepEqual(g.TaskQueue.queue.map((t) => t.data), [{ unitId: '14', type: 'questgiver' }]);
+  assert.deepEqual(g.TaskQueue.queue.map((t) => t.data), [{ unitId: 'tiny_eagle', type: 'questgiver' }], 'v2.1.2: the sword master (Little Eagle) giver key, not the minimap number');
 });
 
 test('far trips: too far for the away time -> waits; the night window counts like away mode', async () => {
@@ -2416,6 +2459,7 @@ test('far trips: too far for the away time -> waits; the night window counts lik
   });
   const mfc = T._.farGoals().find((x) => x.id === 'mfc');
   Object.assign(mfc, { key: '28', x: 30000, y: 1000 });
+  T.state.settings.farTrips = 'away'; // v2.0.0: the default is 'always'
   T._.setAway(1);
   assert.equal(T._.farGoalStep([]), false, '1 h away: an 8 h walk waits');
   T._.setAway(12);
@@ -2431,16 +2475,16 @@ test('far trips: too far for the away time -> waits; the night window counts lik
   assert.equal(T._.farGoalStep([]), true, 'the night window starts it too');
 });
 
-test('v1.4 (quests only): crafting off, every quest automation on; "Field Cook training 2" is a far trip', async () => {
+test('v1.4 (quests only): every quest automation on (crafting back on since v2.0.5); "Field Cook training 2" is a far trip', async () => {
   const { g, T } = boot((g) => {
     g.Character.energy = 150;
     g.quests = [{ id: 1601, title: 'Field Cook training 1 (Mentor)', accepted: true, employer: 'barkeeper', requirements: [req('Resolve: Field Cook training 2 (Mentor)', null)] }];
   }, { running: true, settingsVersion: 10, settings: { autoCraft: true, farmMaterials: true, craftSharePct: 25, acquireRepeatable: false, acceptFollowUps: false } });
   const s = T.state.settings;
-  assert.equal(s.autoCraft, false);
-  assert.equal(s.farmMaterials, false);
-  assert.equal(s.craftSharePct, 0);
-  assert.equal(s.acquireRepeatable, true);
+  assert.equal(s.autoCraft, true, 'v2.0.5: crafting on again');
+  assert.equal(s.farmMaterials, true);
+  assert.equal(s.craftSharePct, 15);
+  assert.equal(s.acquireRepeatable, false, 'v2.1.3: repeatable quests off (you)');
   assert.equal(s.acceptFollowUps, true);
   T.state.settings.queueSlots = 1;
   await T.step();
@@ -2565,11 +2609,16 @@ test('turn-in: a quest already turned in is not tried again before the quest log
   assert.doesNotMatch(logText(T), /Could not turn in/);
 });
 
-test('v1.6: crafting off again, XP skill focus and duel safety switched on once', async () => {
-  const { T } = boot(null, { running: true, settingsVersion: 11, settings: { autoCraft: true, farmMaterials: true, skillFocus: 'build', duelSafeCash: 0 } });
+test('v1.6: XP skill focus and duel safety switched on once; v2.0.5: crafting on again, hunt walk 15 min', async () => {
+  const { T } = boot(null, { running: true, settingsVersion: 11, settings: { autoCraft: true, farmMaterials: true, skillFocus: 'build', duelSafeCash: 0, duelHuntWalkMin: 3 } });
   const s = T.state.settings;
-  assert.equal(s.autoCraft, false);
-  assert.equal(s.farmMaterials, false);
+  assert.equal(s.autoCraft, true, 'v2.0.5: you said crafting helps a lot');
+  assert.equal(s.farmMaterials, true);
+  assert.equal(s.learnRecipes, true);
+  assert.equal(s.duelHuntWalkMin, 15);
+  const v16 = boot(null, { running: true, settingsVersion: 16, settings: { autoCraft: false, duelHuntWalkMin: 3 } });
+  assert.equal(v16.T.state.settings.autoCraft, false, 'switched off again after v2.0.5: stays off');
+  assert.equal(v16.T.state.settings.duelHuntWalkMin, 3);
   assert.equal(s.skillFocus, 'balanced', 'v1.9.3: the all-round build, not construction');
   assert.equal(s.duelSafeCash, 1000);
   const later = boot(null, { running: true, settingsVersion: 13, settings: { skillFocus: 'xp', duelSafeCash: 0 } });
@@ -2679,6 +2728,7 @@ test('bank: in town with $4,932 and "deposit at $5,000" set -> duel safety depos
   });
   b.T.state.settings.bankAbove = 5000;
   b.T.state.settings.duelSafeCash = 0;
+  b.T.state.settings.duelPlayers = false; // (v2.1.0: with player duels on, the cash over the duel limit goes in)
   assert.equal(await b.T._.maybeDeposit([]), false);
   assert.match(logText(b.T), /not depositing: "deposit when cash is at least" is \$5,000/);
 });
@@ -2939,7 +2989,7 @@ test('level up mode: one switch on (XP, clothes, items, duels), off puts your ow
   assert.equal(s.farmMode, 'xp');
   assert.ok(s.autoEquip && s.energyFirst && s.useItems && s.duelPlayers && s.duelNpc);
   assert.equal(s.gearNormal, 'duel');
-  assert.equal(s.duelPlayersPerDay, 6, 'balanced');
+  assert.equal(s.duelPlayersPerDay, 3, 'balanced (v2.0.9: 3 a day)');
   assert.ok(T.state.farmUntil > Date.now() + 23 * 3600000);
   T._.setDuelRisk('off');
   assert.ok(!s.duelPlayers && !s.duelNpc && s.gearNormal !== 'duel');
@@ -3028,6 +3078,7 @@ test('hunt: players within 3 min at 70%+ are duelled whatever the best job pays;
   };
   T.state.settings.queueSlots = 2;
   T._.setDuelRisk('hunt');
+  T.state.settings.duelHuntWalkMin = 3; // (v2.0.5 default: 15)
   assert.equal(T.state.settings.duelPlayersPerDay, 30);
   T.caches.bestXpPE = { at: Date.now(), v: 99 }; // jobs pay far more: balanced would not duel
   assert.equal(await T._.maybeDuelPlayer([]), true);
@@ -3284,6 +3335,7 @@ test('daily orders: with NPC duels off, still 3 NPC duels a day in town', async 
     g.duelData = { npcs: { arrival_delay: 0, npcs: [{ duelnpc_id: 1, npc_name: 'Drunk', npc_level: 12, arrival_delta: 0 }] } };
     g.duelResults = [1, 2, 3, 4].map(() => ({ error: false, health: 440, experience: 20, data: { duelResult: 'You won' } }));
   });
+  T.state.settings.duelNpc = false; // (v2.0.9: on by default)
   for (let i = 0; i < 4; i++) {
     T.caches.duelWait = 0;
     await T._.maybeDuelNpc();
@@ -3631,6 +3683,568 @@ test('crafting for profit (off by default): products worth more than their ingre
   assert.match(logText(b.T), /to sell \(worth more than its ingredients\)/);
 });
 
+// ---------------------------------------------------------------- v1.9.7: skill goals, the shaman shift, no duels on the helper, spare gear
+const SHAMAN_SKILLS = () => ({ open_attrPoints: 0, open_skillPoints: 0, attributes: { strength: 9, flexibility: 9, dexterity: 4, charisma: 3 }, skills: { build: 25, punch: 19, tough: 9, endurance: 9, health: 13, ride: 9, dodge: 15, reflex: 11, hide: 17, swim: 9, aim: 10, shot: 4, pitfall: 4, finger_dexterity: 4, repair: 4, leadership: 3, tactic: 8, trade: 3, animal: 3, appearance: 3 } });
+
+test('helper character never duels: no NPC or daily duels, no duel skills in its build, the advisor leaves duels out', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.name = 'HelperChar';
+    g.Character.position = { x: HOME.x, y: HOME.y };
+  });
+  Object.assign(T.state.settings, { helperName: 'HelperChar', duelNpc: true, dailyTasks: true, duelRisk: 'balanced', skillFocus: 'auto' });
+  // v2.1.4: only while the helper script runs and says no (without it the helper character follows its own settings)
+  assert.ok(!T._.noDuels(), 'AutoFarm alone: its own Duels settings');
+  globalThis.TWH = { version: '1.3.7', duelsAllowed: () => false };
+  try {
+    assert.ok(T._.noDuels(), 'the helper script says no');
+    assert.equal(await T._.maybeDuelNpc(), false);
+    assert.ok(!g.calls.some((c) => c[1] === 'duel'), 'never asked for duels');
+    assert.equal(T._.skillFocusNow(), 'xp', 'auto = jobs on a character without duels');
+    await T._.loadJobs();
+    T.state.settings.skillFocus = 'balanced';
+    const w = T._.balancedWeights();
+    assert.ok(!w.punch && !w.appearance && !w.tactic, 'no duel-only skills: ' + JSON.stringify(w));
+    assert.ok(w.aim > 0 && w.health > 0);
+  } finally {
+    delete globalThis.TWH;
+  }
+  // MainChar (not the helper) keeps duels
+  const m = boot();
+  m.T.state.settings.helperName = 'HelperChar';
+  assert.ok(!m.T._.noDuels());
+});
+
+test('skill goals: what a point does (duels, jobs, HP) and the goals list', async () => {
+  const { g, T } = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+    g.jsp = { 4: -3 }; // Gold prospecting: 3 labor points short, the best XP
+  });
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  await T._.loadSkillOverview(true);
+  const pt = T._.pointText('aim');
+  assert.match(pt, /duels ×1/);
+  assert.match(pt, /of your jobs/);
+  assert.match(pt, /opens Gold prospecting in/);
+  assert.match(T._.pointText('health'), /\+\d+ HP/);
+  const goals = T._.skillGoals().map((x) => x.text).join(' | ');
+  assert.match(goals, /Open Gold prospecting/);
+  assert.match(goals, /never lowered at the shaman/);
+  assert.match(goals, /max HP/);
+});
+
+test('shift plan: points leave skills nothing uses (Hiding, Construction), never duel skills; key jobs stay doable', async () => {
+  const { g, T } = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+  });
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  await T._.loadSkillOverview(true);
+  const p = T._.shiftPlan(5);
+  assert.equal(p.total, 5);
+  const duelSkills = ['punch', 'aim', 'dodge', 'tactic', 'appearance', 'health', 'tough', 'reflex'];
+  assert.ok(Object.keys(p.from).every((k) => !duelSkills.includes(k)), 'from: ' + JSON.stringify(p.from));
+  assert.ok(p.from.build || p.from.hide, 'construction or hiding');
+  assert.ok(Object.keys(p.to).every((k) => !p.from[k]), 'nothing goes back where it came from');
+  assert.ok(p.gap >= 5);
+  // A key job that needs Hiding with only 2 labor points to spare: at most 1 point leaves Hiding.
+  const { T: T2 } = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+    const orig = g.JobList.getJobById;
+    g.JobList.getJobById = (id) => {
+      const j = orig(id);
+      if (j && id === 7) j.skills = { hide: 1 };
+      return j;
+    };
+    g.jsp = { 7: 2 }; // Tending cotton: doable, 2 labor points to spare
+  });
+  T2._.setDuelRisk('balanced');
+  await T2._.loadJobs();
+  await T2._.loadSkillOverview(true);
+  assert.ok((T2._.shiftPlan(20).from.hide || 0) <= 1, JSON.stringify(T2._.shiftPlan(20).from));
+});
+
+test('shaman: learned by watching your own shaman use; the queued shift then runs by itself (dollars, then the points put back)', async () => {
+  const { g, T } = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+    g.Character.money = 1000;
+    g.applySkills = true;
+  });
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  // you, in the Skills window: 2 points out of Hiding at the shaman
+  await new Promise((res) => Ajax.remoteCall('skill', 'save_skill_changes', { modifier: 'shaman', data: JSON.stringify({ attribute_modifications: {}, skill_modifications: { hide: -2 }, attribute_points_used: 0, skill_points_used: -2 }) }, res));
+  assert.equal(T.state.shamanTpl.modifier, 'shaman');
+  assert.equal(T.state.shamanTpl.sign, -1);
+  assert.equal(T.state.shamanCost, 50, '$100 for 2 points');
+  assert.match(logText(T), /Learned how the shaman moves points/);
+  g.skills.open_skillPoints = 0; // (you put them back yourself)
+  await T._.loadSkillOverview(true);
+  const p = T._.shiftPlan(3);
+  assert.ok(T._.queueShift(p, 'you'));
+  assert.ok(await T._.maybeShift());
+  const sc = g.shamanCalls[g.shamanCalls.length - 1];
+  assert.equal(sc.modifier, 'shaman');
+  assert.equal(Object.values(sc.d.skill_modifications).reduce((a, b) => a + b, 0), -3);
+  assert.equal(sc.d.skill_points_used, -3);
+  const add = g.skillSaves[g.skillSaves.length - 1];
+  assert.deepEqual(add.skill_modifications, p.to);
+  assert.equal(T.state.shift, null, 'done');
+  assert.match(logText(T), /Shaman: moved .* for \$150/);
+  assert.equal(g.Character.money, 1000 - 100 - 150);
+});
+
+test("shaman: read from the game's code, tested with one point first (the other sign if refused), then the rest", async () => {
+  const { g, T } = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+    g.Character.money = 1000;
+    g.applySkills = true;
+    g.shamanSign = -1;
+  });
+  globalThis.SkillsWindow = {
+    butShamanOkClicked: function () {
+      /* eslint-disable */ Ajax.remoteCall('skill', 'save_skill_changes', { modifier: 'reskill', data: JSON.stringify({ attribute_modifications: a, skill_modifications: b, attribute_points_used: c, skill_points_used: d }) }, cb); // eslint-disable-line
+    },
+  };
+  try {
+    T._.setDuelRisk('balanced');
+    await T._.loadJobs();
+    await T._.loadSkillOverview(true);
+    const tpl = T._.shamanTpl();
+    assert.equal(tpl.modifier, 'reskill');
+    assert.equal(tpl.by, 'code');
+    T._.queueShift(T._.shiftPlan(4), 'auto');
+    await T._.maybeShift(); // the probe: 1 point
+    assert.equal(g.shamanCalls.length, 1);
+    assert.equal(Object.values(g.shamanCalls[0].d.skill_modifications)[0], -1);
+    assert.ok(T.state.shamanCode.ok, 'the request works');
+    assert.equal(T.state.shift.total, 3);
+    T.caches.shiftWait = 0;
+    await T._.maybeShift(); // the rest
+    assert.equal(g.shamanCalls.length, 2);
+    assert.equal(T.state.shift, null);
+    // a server that wants the other sign: the probe tries it next
+    const b = boot((g) => {
+      g.skills = SHAMAN_SKILLS();
+      g.Character.money = 1000;
+      g.applySkills = true;
+      g.shamanSign = 1;
+    });
+    b.T._.setDuelRisk('balanced');
+    await b.T._.loadJobs();
+    await b.T._.loadSkillOverview(true);
+    b.T._.queueShift(b.T._.shiftPlan(2), 'auto');
+    await b.T._.maybeShift();
+    assert.ok(!b.T.state.shamanCode.ok);
+    b.T.caches.shiftWait = 0;
+    await b.T._.maybeShift();
+    assert.ok(b.T.state.shamanCode.ok, 'positive numbers worked');
+    assert.equal(b.g.skills.open_skillPoints, 0, 'and the freed point went back in');
+  } finally {
+    delete globalThis.SkillsWindow;
+  }
+});
+
+test('shaman: request unknown -> semi-automatic (you click), the freed points go where the shift says; nuggets are never paid', async () => {
+  const { g, T } = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+    g.applySkills = true;
+  });
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  await T._.loadSkillOverview(true);
+  const p = T._.shiftPlan(3);
+  T._.queueShift(p, 'auto');
+  await T._.maybeShift();
+  assert.equal(T.state.shift.status, 'semi');
+  assert.match(logText(T), /one step for you.*Lower .* and press OK/);
+  assert.deepEqual(T.shamanPermit.from, p.from, 'the helper script lets exactly these through');
+  // you lower them at the shaman: 3 free points
+  g.skills.open_skillPoints = 3;
+  T.caches.skillWait = 0;
+  await T._.maybeSkills();
+  assert.deepEqual(g.skillSaved.skill_modifications, p.to);
+  assert.equal(T.state.shift, null);
+  assert.match(logText(T), /Skill shift done/);
+  // nuggets
+  const b = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+    g.shamanReply = () => ({ error: true, msg: 'You need 3 nuggets for this.' });
+  });
+  b.T.state.shamanTpl = { modifier: 'shaman', str: true, data: { skill_modifications: { hide: -1 }, skill_points_used: -1 }, sign: -1, by: 'watched' };
+  b.T._.setDuelRisk('balanced');
+  await b.T._.loadJobs();
+  await b.T._.loadSkillOverview(true);
+  b.T._.queueShift(b.T._.shiftPlan(2), 'auto');
+  await b.T._.maybeShift();
+  assert.match(b.T.state.shamanNoAuto, /nuggets/);
+  assert.equal(b.T.state.shift.status, 'semi');
+});
+
+test('shaman: planned by itself once a day when enough points sit in the wrong place; not with the construction build', async () => {
+  const { g, T } = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+  });
+  T._.setDuelRisk('balanced');
+  T.state.settings.shamanAuto = true;
+  await T._.loadJobs();
+  await T._.loadSkillOverview(true);
+  await T._.maybeShift();
+  assert.ok(T.state.shift, 'queued');
+  assert.equal(T.state.shift.by, 'auto');
+  const b = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+  });
+  Object.assign(b.T.state.settings, { shamanAuto: true, skillFocus: 'build' });
+  await b.T._.loadJobs();
+  await b.T._.loadSkillOverview(true);
+  await b.T._.maybeShift();
+  assert.equal(b.T.state.shift || null, null);
+});
+
+test('spare gear: an older hat and an extra copy are listed on the market (price under the cheapest offer); not worth it -> the tailor', async () => {
+  const setup = (g) => {
+    g.bagList = true;
+    g.Character.money = 500;
+    g.Character.level = 20;
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.itemDefs[401000] = { item_id: 401000, name: 'Grey cap', type: 'head', level: 5, price: 200, sell_price: 60 };
+    g.itemDefs[402000] = { item_id: 402000, name: 'Black hat', type: 'head', level: 12, price: 400, sell_price: 120 };
+    g.itemDefs[403000] = { item_id: 403000, name: 'Golden hat', type: 'head', level: 40, price: 4000, sell_price: 1200 };
+    g.worn.head = 402000;
+    g.bag[401000] = 1;
+    g.bag[402000] = 1; // a second Black hat
+    g.bag[403000] = 1; // above your level: kept
+    g.market = [{ market_offer_id: 9, item_id: 401000, item_count: 1, max_price: 150, auction_ends_in: 999, market_town_x: HOME.x, market_town_y: HOME.y }];
+  };
+  const { g, T } = boot(setup);
+  const all = T._.gearSellCandidates(true);
+  assert.deepEqual(all.map((x) => x.name).sort(), ['Black hat', 'Grey cap']);
+  assert.ok(all.every((x) => !x.ready), 'held a day first');
+  assert.equal(T._.gearSellCandidates().length, 0);
+  for (const k of Object.keys(T.state.spareSeen)) T.state.spareSeen[k] = Date.now() - 2 * 86400000;
+  await T._.maybeMarket([]);
+  const put = g.calls.filter((c) => c[2] === 'putup' && c[3].direction === 'SELL');
+  const cap = put.find((c) => c[3].item_id === 401000);
+  assert.ok(cap, 'Grey cap listed');
+  assert.equal(cap[3].maxprice, 149, 'just under the $150 offer');
+  // Black hat: no offer to compare, listed under the shop price ($360)
+  assert.ok(put.some((c) => c[3].item_id === 402000 && c[3].maxprice === 360));
+  // shop mode: sold to the tailor
+  const b = boot(setup);
+  b.T.state.settings.sellSpareGear = 'shop';
+  b.T._.gearSellCandidates(true);
+  for (const k of Object.keys(b.T.state.spareSeen)) b.T.state.spareSeen[k] = Date.now() - 2 * 86400000;
+  await b.T._.maybeSell([]);
+  const sold = b.g.calls.filter((c) => c[2] === 'sell');
+  assert.deepEqual(sold.map((c) => c[1] + ' ' + c[3].item_id).sort(), ['building_tailor 401000', 'building_tailor 402000']);
+  assert.match(logText(b.T), /Sold 1× Grey cap .* to the tailor \(older than your Black hat/);
+  assert.equal(b.g.bag[403000], 1, 'the hat above your level stays');
+  assert.equal(b.g.worn.head, 402000);
+});
+
+// ---------------------------------------------------------------- v1.9.8: bounty hunting
+test('bounty hunting: the wanted list is learned from your own Sheriff window (any reply shape), from the game code, or by trying', async () => {
+  const { g, T } = boot((g) => {
+    g.sheriff = (fn, win, action) =>
+      fn === 'mode' && win === 'building_sheriff' && action === 'bounties'
+        ? { bounties: [{ wanted_id: 7, wanted_name: 'Black Bart', bounty: '$1,200', duellevel: 14 }, { wanted_id: 7, wanted_name: 'Black Bart', bounty: 300 }, { player_id: 8, player_name: 'Slim', reward: 500 }], page: '<div></div>' }
+        : { error: true, msg: 'unknown' };
+  });
+  const list = T._.parseWanted({ x: { list: [{ player_id: 9, player_name: 'A', bounty: 50 }] }, item: { name: 'Hat', price: 30 } });
+  assert.deepEqual(list.map((w) => w.name + ' ' + w.bounty), ['A 50'], 'an item with a price is not a wanted player');
+  // nothing known yet: likely requests are tried, no list
+  await T._.readWanted(true);
+  assert.equal(T._.wantedList().length, 0);
+  assert.ok(g.calls.some((c) => c[1] === 'building_sheriff' && c[2] === 'index'), 'a likely request was tried');
+  assert.match(logText(T), /couldn't read the Sheriff's wanted list yet\. Open your town's Sheriff/);
+  // you open the Sheriff's bounties in the game: learned from that
+  await new Promise((res) => g.Ajax.remoteCallMode('building_sheriff', 'bounties', { town_id: 1 }, res));
+  assert.deepEqual(T._.wantedList().map((w) => w.name + ' ' + w.bounty + ' ' + w.posters), ['Black Bart 1500 2', 'Slim 500 1']);
+  assert.equal(T.state.bountyReq.by, 'watched');
+  assert.match(logText(T), /learned the Sheriff's wanted list from your window \(2 players/);
+  // later reads use that request
+  T.state.wanted.at = 0;
+  T.caches.wantedWait = 0;
+  const n0 = g.calls.length;
+  await T._.readWanted(false);
+  assert.ok(g.calls.slice(n0).some((c) => c[0] === 'mode' && c[2] === 'bounties'));
+  assert.equal(T._.wantedBounty({ player_id: 7 }), 1500);
+  assert.equal(T._.wantedBounty({ player_name: 'slim' }), 500);
+  // the game's own code names the request: used without your look
+  const b = boot((g) => {
+    g.sheriff = (fn, win, action) => (fn === 'mode' && action === 'bounties' ? { bounty_list: [] } : { error: true, msg: 'unknown' });
+  });
+  globalThis.SheriffWindow = {
+    showBounties(id) {
+      Ajax.remoteCallMode('building_sheriff', 'bounties', { town_id: id }, function () {});
+    },
+  };
+  try {
+    assert.deepEqual(b.T._.bountyFromCode().map((c) => c.fn + ' ' + c.win + '/' + c.action), ['mode building_sheriff/bounties']);
+    await b.T._.readWanted(true);
+    assert.equal(b.T.state.bountyReq.by, 'code');
+    assert.equal(b.T._.wantedList().length, 0, 'an empty wanted list is still the list');
+  } finally {
+    delete globalThis.SheriffWindow;
+  }
+});
+
+test('bounty hunting: the best bounty x odds within the walk is dueled (not too strong, not too far, not too small), the win is noted; off when duels are', async () => {
+  const setup = (g) => {
+    g.Character.energy = 150;
+    g.Character.duelLevel = 20;
+    g.Character.health = 440;
+    g.Character.money = 50;
+    g.Character.experience = 20000;
+    g.opponents = [
+      { player_id: 2, player_name: 'Plain', duellevel: 10, town_name: 'Elsewhere' },
+      { player_id: 7, player_name: 'Black Bart', duellevel: 14, town_name: 'Elsewhere' },
+      { player_id: 8, player_name: 'Slim', duellevel: 13, town_name: 'Elsewhere' },
+      { player_id: 9, player_name: 'Tough', duellevel: 30, town_name: 'Elsewhere' },
+    ];
+    g.sheriff = (fn, win, action) =>
+      win === 'building_sheriff' && action === 'index'
+        ? { bounties: [{ player_id: 7, player_name: 'Black Bart', bounty: 1500 }, { player_id: 8, player_name: 'Slim', bounty: 400 }, { player_id: 9, player_name: 'Tough', bounty: 9000 }, { player_id: 11, player_name: 'Far Away', bounty: 3000 }, { player_id: 12, player_name: 'Cheap', bounty: 20 }] }
+        : { error: true, msg: 'unknown' };
+  };
+  globalThis.TaskDuel = function (pid) {
+    return { type: 'duel', data: { player_id: pid } };
+  };
+  try {
+    const { g, T } = boot(setup);
+    T.state.settings.queueSlots = 2;
+    T.state.settings.duelPlayers = true;
+    T.caches.bountyWait = 0;
+    assert.equal(await T._.maybeBounty([]), true);
+    assert.deepEqual(g.TaskQueue.queue.map((t) => t.data), [{ player_id: 7 }], 'Black Bart: $1,500 at good odds beats Slim $400');
+    assert.match(logText(T), /found the Sheriff's wanted list \(5 players/);
+    assert.match(logText(T), /Bounty hunt: duel queued against Black Bart \(bounty \$1,500, duel level 14, yours 20, win chance ~\d+%/);
+    const rows = Object.fromEntries(T.caches.bountyScan.rows.map((r) => [r.name, r.why]));
+    assert.match(rows.Tough, /win chance \d+% \(needs 70%\)/);
+    assert.match(rows['Far Away'], /not within 30 min/);
+    assert.ok(!rows.Cheap, 'under the least bounty ($100)');
+    assert.equal(g.calls.find((c) => c[2] === 'search_op')[3].distance, 1800, 'searched within the bounty walk');
+    // plain player duels see the bounty too
+    assert.equal(T._.rankOpponents([{ player_id: 8, player_name: 'Slim', duellevel: 13 }], 20, false)[0].bounty, 400);
+    // the duel is won: +80 XP, +$1,600
+    g.TaskQueue.queue = [];
+    g.Character.experience += 80;
+    g.Character.money += 1600;
+    T.state.pduelLast.at -= 120000;
+    T._.watchPlayerDuel([]);
+    assert.match(logText(T), /Duel against Black Bart won: \+80 XP, \+\$1,600\. Bounty on them: \$1,500 \(in your cash\)/);
+    assert.equal(T.state.bountyLog[0].won, true);
+    assert.ok(T.state.report.extra.bounties.some((x) => /Won against Black Bart: bounty \$1,500/.test(x.text)));
+    assert.match(T._.reportText(), /Bounty hunting/);
+    // Bart was just dueled: Slim is next
+    g.Character.money = 50;
+    T.caches.bountyWait = 0;
+    assert.equal(await T._.maybeBounty([]), true);
+    assert.deepEqual(g.TaskQueue.queue.map((t) => t.data), [{ player_id: 8 }]);
+    assert.equal(T.state.days.bounties.n, 2);
+    // not: a character that doesn't duel (the list isn't even read), bounty hunting off, cash on you
+    const off = [(T) => (T.state.settings.noDuels = true), (T) => (T.state.settings.bountyHunt = false), (T, g) => (g.Character.money = 5000), (T) => T._.setDuelRisk('off')];
+    for (const f of off) {
+      const b = boot(setup);
+      b.T.state.settings.duelPlayers = true;
+      b.T.state.settings.queueSlots = 2;
+      f(b.T, b.g);
+      b.T.caches.bountyWait = 0;
+      assert.equal(await b.T._.maybeBounty([]), false);
+      assert.ok(!b.g.calls.some((c) => /sheriff/.test(c[1])), 'the list is not read');
+      assert.equal(b.g.TaskQueue.queue.length, 0);
+    }
+  } finally {
+    delete globalThis.TaskDuel;
+  }
+});
+
+test('v1.9.9: spare gear is listed with product selling off (the helper character); there no one else\'s buy order is filled and no product listed', async () => {
+  const { g, T } = boot((g) => {
+    g.bagList = true;
+    g.Character.name = 'HelperChar';
+    g.Character.money = 500;
+    g.Character.level = 20;
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.itemDefs[401000] = { item_id: 401000, name: 'Grey cap', type: 'head', level: 5, price: 200, sell_price: 60 };
+    g.itemDefs[402000] = { item_id: 402000, name: 'Black hat', type: 'head', level: 12, price: 400, sell_price: 120 };
+    g.itemDefs[2109000] = { item_id: 2109000, name: 'Wood', type: 'yield', usetype: 'none', price: 10, sell_price: 3 };
+    g.worn.head = 402000;
+    g.bag[401000] = 1;
+    g.bag[2109000] = 40;
+    g.marketBuy = [{ market_offer_id: 31, item_id: 401000, item_count: 1, max_price: 500, auction_ends_in: 999, market_town_x: HOME.x, market_town_y: HOME.y }];
+  });
+  T.state.settings.marketSell = false; // the helper script keeps it off
+  T.state.settings.marketFlip = false;
+  T._.gearSellCandidates(true);
+  for (const k of Object.keys(T.state.spareSeen)) T.state.spareSeen[k] = Date.now() - 4 * 86400000;
+  await T._.maybeMarket([]);
+  const put = g.calls.filter((c) => c[2] === 'putup' && c[3].direction === 'SELL');
+  assert.deepEqual(put.map((c) => c[3].item_id), [401000], 'the Grey cap only, not the wood');
+  assert.ok(!g.calls.some((c) => c[2] === 'bid'), 'no one else\'s buy order filled');
+  assert.ok(!g.calls.some((c) => c[2] === 'search' && c[3].direction_buy), 'buy orders not even looked up');
+});
+
+// ---------------------------------------------------------------- v2.0.0: far trips any time, quest fights
+test('v2.0.0 far trips any time: wait while quest work is nearby, then go; the walk is followed to the end (near the spot counts)', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.questLocs = { 14: [[1900, 1000]] };
+    g.locNames = { 14: 'The sword master' };
+    g.quests = [
+      { id: 538, title: 'The sword master (Save the saloon, part 2)', accepted: true, employer: 'indian', requirements: [req('Resolve: The sword master (Save the saloon, part 2)', null)] },
+      QUESTS[2], // Juicy steaks: T-Bone-Steak 0/5, a job gives it
+    ];
+  });
+  T.state.settings.queueSlots = 3;
+  T.state.settings.workOnTheWay = false;
+  await T._.loadJobs(true);
+  await T._.loadMap(true);
+  await T._.loadQuests(true);
+  const sw = T._.farGoals().find((x) => x.id === 'sword');
+  Object.assign(sw, { key: '14', x: 1900, y: 1000 });
+  assert.equal(T._.farGoalStep([]), false, 'steaks to farm first');
+  assert.match(logText(T), /The sword master: the trip starts once the quest work nearby is done/);
+  g.quests = [g.quests[0]];
+  await T._.loadQuests(true);
+  assert.equal(T._.farGoalStep([]), true, 'nothing else for quests: it goes, not away, not at night');
+  assert.match(logText(T), /Far trip \(the quest work nearby is done\): The sword master/);
+  // the walk: queued once and followed while it is in the queue (its data has no coordinates in the game)
+  assert.equal(await T._.tripStep([]), true);
+  assert.equal(await T._.tripStep(g.TaskQueue.queue), true);
+  assert.match(logText(T), /Trip: walking to The sword master/);
+  for (let i = 0; i < 4; i++) assert.equal(await T._.tripStep(g.TaskQueue.queue), true);
+  assert.equal(g.TaskQueue.queue.filter((t) => t.type === 'walk').length, 1, 'one walk, not one every check');
+  assert.doesNotMatch(logText(T), /did not get there twice/);
+  // arrived next to the icon (12 px off)
+  g.TaskQueue.queue = [];
+  g.Character.position = { x: 1912, y: 1000 };
+  assert.equal(await T._.tripStep([]), true);
+  assert.match(logText(T), /Trip: arrived at The sword master/);
+  assert.ok(sw.reachedAt > 0);
+});
+
+test('v2.0.0 quest fights: "Defeat Henchman" is fought and won in the duel set, "Lose against Billy" is lost on purpose; "Jobs finished" is not yours', async () => {
+  const setup = (g) => {
+    g.Character.energy = 150;
+    g.Character.health = 440;
+    g.duelData = { npcs: { arrival_delay: 0, npcs: [{ duelnpc_id: 5, npc_name: 'Henchman', npc_level: 20, arrival_delta: 0 }, { duelnpc_id: 6, npc_name: 'Billy the blind eagle', npc_level: 60, arrival_delta: 0 }] } };
+    g.duelResults = [{ error: false, health: 400, data: { duelResult: 'You won' } }, { error: false, health: 120, attacker_died: true, data: { duelResult: 'You lost' } }];
+    g.quests = [
+      { id: 71, title: '3 henchmen (Unforgiven)', accepted: true, requirements: [req('Defeat Henchman', null)] },
+      { id: 72, title: 'The size of the weapon... (The loser)', accepted: true, requirements: [req('Lose against Billy the blind eagle', null)] },
+      { id: 73, title: 'Discipline 1 (Pinkerton Agency)', accepted: true, requirements: [req('Jobs finished: 3/25', null)] },
+    ];
+  };
+  const { g, T } = boot(setup);
+  T.state.settings.duelSession = false; // the old path (v2.1.0: in a duel session, see the 2.1.0 test)
+  await T._.loadJobs(true);
+  await T._.loadQuests(true);
+  T._.planQuests([], g.Character.position);
+  const text = logText(T);
+  assert.doesNotMatch(text, /Do this one yourself/);
+  assert.match(text, /Defeat Henchman: the bot fights Henchman from the saloon's duel list/);
+  assert.match(text, /"Jobs finished" counts every job the bot finishes/);
+  assert.equal(await T._.questFights(), true);
+  assert.match(logText(T), /Quest fight for "3 henchmen \(Unforgiven\)": beat Henchman\./);
+  assert.equal(g.calls.filter((c) => c[2] === 'duel_npc')[0][3].duelnpc_id, 5);
+  assert.equal(await T._.questFights(), false, 'one every 10 minutes');
+  T.caches.fightWait = 0;
+  g.Character.health = 440;
+  assert.equal(await T._.questFights(), true);
+  assert.match(logText(T), /lost against Billy the blind eagle \(the quest wanted a loss\)/);
+  assert.ok(T.state.report.extra.fights.length === 2);
+  // never on a character that doesn't duel
+  const b = boot(setup);
+  b.T.state.settings.noDuels = true;
+  await b.T._.loadQuests(true);
+  assert.equal(await b.T._.questFights(), false);
+  assert.ok(!b.g.calls.some((c) => c[1] === 'duel'));
+});
+
+test('v2.0.1 cash for orders to the helper: none kept by default (the cheapest order the cash covers goes up, the bank gets the rest); a save-up amount keeps only the cheapest that fit', async () => {
+  const setup = (g) => {
+    g.bagList = true;
+    g.Character.money = 3000;
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.itemDefs[875000] = { item_id: 875000, name: "Captain's boots", type: 'foot', level: 5, price: 2500, sell_price: 1250 };
+    g.itemDefs[876000] = { item_id: 876000, name: "Captain's jacket", type: 'body', level: 5, price: 12000, sell_price: 6000 };
+  };
+  const wishes = () => ({ 875: { count: 1, gear: true, name: "Captain's boots" }, 876: { count: 1, gear: true, name: "Captain's jacket" } });
+  const { g, T } = boot(setup);
+  T.state.helperWishes = wishes();
+  assert.equal(T._.helperCashNeed(), 0, 'nothing kept out of the bank');
+  const n = await T._.askHelper(g.Character.homeTown);
+  assert.equal(n, 1);
+  const put = g.calls.filter((c) => c[2] === 'putup' && c[3].direction === 'BUY');
+  assert.deepEqual(put.map((c) => c[3].item_id), [875000], 'the boots ($2,500) go up from the $3,000 carried');
+  assert.match(logText(T), /Captain's jacket \(\$12,000\) waits: you carry \$3,000.*set Trades → "Save cash for orders" to \$12,000 or more/);
+  // saving up: only the cheapest orders that fit in the amount are kept out of the bank
+  const b = boot(setup);
+  b.T.state.helperWishes = wishes();
+  b.T.state.settings.helperSaveMax = 5000;
+  assert.equal(b.T._.helperCashNeed(), 2500, 'the boots fit, the jacket does not');
+  b.T.state.settings.helperSaveMax = 20000;
+  assert.equal(b.T._.helperCashNeed(), 14500);
+});
+
+test('v2.0.2 the helper character duels only when its helper script allows it ("set duels saloon|all")', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.name = 'HelperChar';
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.duelData = { npcs: { arrival_delay: 0, npcs: [{ duelnpc_id: 1, npc_name: 'Drunk', npc_level: 1, arrival_delta: 0 }] } };
+    g.duelResults = [{ error: false, health: 400, experience: 35, data: { duelResult: 'You won' } }];
+  });
+  Object.assign(T.state.settings, { helperName: 'HelperChar', duelNpc: true, duelRisk: 'balanced', noDuels: false, duelLevelOver: 5 });
+  assert.ok(!T._.noDuels(), 'v2.1.4: no helper script (AutoFarm alone): its own Duels settings');
+  globalThis.TWH = { version: '1.3.4' };
+  try {
+    assert.ok(T._.noDuels(), 'an older helper (no switch): never');
+    let allowed = false;
+    globalThis.TWH = { version: '1.3.5', duelsAllowed: () => allowed };
+    assert.ok(T._.noDuels(), '"npc": never');
+    allowed = true;
+    assert.equal(T._.noDuels(), false, '"saloon" / "all": AutoFarm duels');
+    T.state.settings.noDuels = true;
+    assert.ok(T._.noDuels(), 'the AutoFarm setting still counts');
+  } finally {
+    delete globalThis.TWH;
+  }
+});
+
+test('v2.0.4 the helper character stays on quests when its helper says so; a trip duels along the way before the next walk', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.name = 'HelperChar';
+    g.Character.energy = 150;
+    g.Character.duelLevel = 20;
+    g.Character.health = 440;
+    g.Character.money = 50;
+    g.opponents = [{ player_id: 3, player_name: 'Easy', duellevel: 12, town_name: 'Elsewhere' }];
+  });
+  Object.assign(T.state.settings, { helperName: 'HelperChar', farmMode: 'xp', duelPlayers: true, queueSlots: 3, workOnTheWay: false });
+  assert.equal(T._.farmMode(), 'xp', 'no helper script: your switch counts');
+  globalThis.TWH = { version: '1.3.7', duelsAllowed: () => true, questsOnly: () => true };
+  globalThis.TaskDuel = function (pid) {
+    return { type: 'duel', data: { player_id: pid } };
+  };
+  try {
+    assert.equal(T._.farmMode(), 'quests', 'the helper keeps it on quests');
+    assert.equal(T.state.settings.farmMode, 'quests');
+    T.state.trip = { key: '14', x: 1900, y: 1000, name: 'The sword master', when: 'now', bank: false, phase: 'go', walks: 0, at: Date.now() };
+    assert.equal(await T._.tripStep([]), true);
+    assert.deepEqual(g.TaskQueue.queue.map((t) => t.type), ['duel'], 'a duel close by first');
+    assert.equal(await T._.tripStep(g.TaskQueue.queue), true);
+    assert.deepEqual(g.TaskQueue.queue.map((t) => t.type), ['duel'], 'v2.0.9: nothing else while the duel is queued');
+    g.TaskQueue.queue = []; // fought
+    assert.equal(await T._.tripStep([]), true);
+    assert.deepEqual(g.TaskQueue.queue.map((t) => t.type), ['walk'], 'then the walk goes on');
+  } finally {
+    delete globalThis.TWH;
+    delete globalThis.TaskDuel;
+  }
+});
+
 // ---------------------------------------------------------------- run
 (async () => {
   let failed = 0;
@@ -3646,3 +4260,961 @@ test('crafting for profit (off by default): products worth more than their ingre
   console.log('\n' + (tests.length - failed) + '/' + tests.length + ' passed');
   process.exit(failed ? 1 : 0);
 })();
+
+test('v2.0.5 shaman: a due shift lets the queue run empty (nothing queued is touched, nothing new added), then runs at once', async () => {
+  const { g, T } = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+    g.Character.money = 1000;
+    g.Character.energy = 150;
+    g.applySkills = true;
+    g.TaskQueue.queue = [Object.assign(g.TaskJob(7, 1000, 1000, 600), { queueId: 9100 })];
+  });
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  T.state.shamanTpl = { modifier: 'shaman', str: true, data: { attribute_modifications: {}, skill_modifications: {}, attribute_points_used: 0, skill_points_used: 0 }, sign: -1, by: 'watched' };
+  await T._.loadSkillOverview(true);
+  T._.queueShift(T._.shiftPlan(2), 'auto');
+  await T.step();
+  assert.equal((g.shamanCalls || []).length, 0, 'not with a task queued');
+  assert.ok(T.state.shiftDrain > 0, 'waiting for an empty queue');
+  assert.equal(g.TaskQueue.queue.length, 1, 'your task stays, nothing added');
+  assert.match(logText(T), /only works with nothing queued, so no new tasks/);
+  // the game refuses while something runs: it waits again, the request is not marked bad
+  g.TaskQueue.queue = [];
+  g.shamanReply = () => ({ error: true, msg: 'Skills can only be changed when no assignments are active!' });
+  T.caches.shiftWait = 0;
+  await T._.maybeShift();
+  assert.ok(!T.state.shamanTpl.bad, 'the request is fine');
+  assert.equal(T.state.shift.status, 'queued');
+  assert.ok(T.state.shiftDrain > 0);
+  // empty queue: the shift goes right away, then normal work
+  delete g.shamanReply;
+  T.caches.shiftWait = 0;
+  await T.step();
+  assert.equal(T.state.shift, null, 'done');
+  assert.ok(!T.state.shiftDrain);
+  assert.match(logText(T), /Shaman: moved/);
+});
+
+test('v2.0.5 shaman: a shift that cannot be paid does not hold up the queue; the cash for it stays out of the bank', async () => {
+  const { g, T } = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+    g.Character.money = 20;
+    g.TaskQueue.queue = [Object.assign(g.TaskJob(7, 1000, 1000, 600), { queueId: 9100 })];
+  });
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  await T._.loadSkillOverview(true);
+  T.state.shamanCost = 50;
+  T._.queueShift(T._.shiftPlan(2), 'auto');
+  T.caches.shiftWait = 0;
+  await T._.maybeShift();
+  assert.ok(!T.state.shiftDrain, '$20 on you, $100 needed: no waiting');
+  assert.equal(T._.shiftCashNeed(), 100, 'kept out of the bank');
+});
+
+test('v2.0.5 wake: asleep with no quest work waiting, up for the XP grind at 30% energy (HP clear of the sleep level)', async () => {
+  const { g, T } = boot((g) => {
+    g.TaskQueue.queue = [Object.assign(g.TaskSleep(55, 'luxurious_apartment'), { queueId: 358331888 })];
+    g.Character.energy = 30; // 20 %
+    g.Character.health = 300;
+  });
+  await T._.loadJobs();
+  await T.step();
+  assert.equal(g.calls.filter((c) => c[2] === 'cancel').length, 0, '20 %: still asleep');
+  g.Character.energy = 50; // 33 %
+  await T.step();
+  assert.ok(g.calls.find((c) => c[2] === 'cancel'), 'woken for the XP grind');
+  assert.match(logText(T), /Waking up early for the XP grind/);
+});
+
+test('v2.0.5 hunt: duels with up to $500 on you and HP 60%+; says why it waits; in town the cash over the limit is banked', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.Character.duelLevel = 20;
+    g.Character.health = 290; // 66 %
+    g.Character.money = 400;
+    g.opponents = [{ player_id: 4, player_name: 'Good', duellevel: 15, town_name: 'Elsewhere', way_time: 600 }];
+  });
+  globalThis.TaskDuel = function (pid) {
+    return { type: 'duel', data: { player_id: pid } };
+  };
+  try {
+    T.state.settings.duelPlayers = true;
+    T._.setDuelRisk('hunt');
+    T.caches.bestXpPE = { at: Date.now(), v: 99 };
+    assert.equal(await T._.maybeDuelPlayer([]), true, '$400 and HP 66 %: hunt duels (10 min away is in reach now)');
+    // hunt with $900: waits, says why
+    g.TaskQueue.queue = [];
+    g.Character.money = 900;
+    T.caches.pduelWait = 0;
+    assert.equal(await T._.maybeDuelPlayer([]), false);
+    assert.match(logText(T), /Hunt: player duels wait while you carry \$900 \(more than \$500/);
+    // in the home town: banked down so the duels can start
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    T.state.settings.bankAbove = 1000;
+    T.state.lastDepositAt = 0;
+    assert.ok(await T._.maybeDeposit([]));
+    assert.ok(g.Character.money <= 500, 'cash under the hunt limit');
+    // balanced: not with $400 (a new boot replaces the game objects: last)
+    const b = boot((g) => {
+      g.Character.energy = 150;
+      g.Character.duelLevel = 20;
+      g.Character.health = 440;
+      g.Character.money = 400;
+      g.opponents = [{ player_id: 4, player_name: 'Good', duellevel: 10, town_name: 'Elsewhere', way_time: 60 }];
+    });
+    b.T.state.settings.duelPlayers = true;
+    b.T._.setDuelRisk('balanced');
+    assert.equal(await b.T._.maybeDuelPlayer([]), false);
+  } finally {
+    delete globalThis.TaskDuel;
+  }
+});
+
+test('v2.0.5 trip: the game drops the walk to a quest location -> its reason is logged, the bot goes via the job next to it, then the last bit', async () => {
+  const SPOT = { x: 1500, y: 1000 };
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.Character.money = 50;
+  });
+  await T._.loadJobs();
+  await T._.loadMap();
+  T.watchTasks && T.watchTasks();
+  T._.watchTasks();
+  T.state.settings.workOnTheWay = false;
+  T.state.trip = { key: '2', x: SPOT.x + 10, y: SPOT.y + 300, name: 'The sword master (quest location 2)', when: 'now', bank: false, phase: 'go', walks: 0, at: Date.now() };
+  assert.equal(await T._.tripStep([]), true);
+  assert.match(logText(T), /Trip: walking to The sword master/);
+  // the game drops it (a refusal comes back for the task request)
+  g.TaskQueue.queue = [];
+  T.caches.taskErr = { at: Date.now(), msg: 'You cannot walk there.' };
+  assert.equal(await T._.tripStep([]), true);
+  assert.match(logText(T), /the game dropped the walk \("You cannot walk there\."\)\. Going via/);
+  const q = g.TaskQueue.queue;
+  assert.equal(q.length, 1);
+  assert.equal(q[0].type, 'job', 'a job next to the place');
+  // while that job runs: nothing else
+  assert.equal(await T._.tripStep(q), true);
+  assert.equal(g.TaskQueue.queue.length, 1);
+  // job done: the walk again from there
+  g.TaskQueue.queue = [];
+  g.Character.position = { x: q[0].wayData ? q[0].wayData.x : SPOT.x, y: q[0].wayData ? q[0].wayData.y : SPOT.y };
+  assert.equal(await T._.tripStep([]), true);
+  assert.equal(T.state.trip.walks, 2);
+  // dropped again: no other walk type known -> it says so and stops the trip
+  g.TaskQueue.queue = [];
+  assert.equal(await T._.tripStep([]), true);
+  assert.match(logText(T), /the game would not walk there \(it said: "You cannot walk there\."\).*Walk the last bit yourself/);
+  assert.equal(T.state.trip, null);
+});
+
+test('v2.0.5 walks: a walk task counts by its own type too; "Go to Old fort" finds the minimap location that calls itself Old fort', async () => {
+  const { T } = boot();
+  assert.ok(T._.isWalkTask({ data: { type: 'questgiver' } }));
+  assert.ok(T._.isWalkTask({ type: 'walk' }));
+  assert.ok(!T._.isWalkTask({ type: 'job' }));
+  T.state.locInfo = { 7: { at: Date.now(), x: 2000, y: 900, name: 'Old fort', quests: [] } };
+  const p = T._.findPlace('Old fort');
+  assert.deepEqual([p.key, p.x, p.y], ['7', 2000, 900]);
+});
+
+// ---------------------------------------------------------------- v2.0.6: the jobs & quests build, the one-time reskill
+const RESKILL_JOB_SKILLS = { 1: { pitfall: 1, finger_dexterity: 1 }, 2: { endurance: 1, build: 1 }, 3: { aim: 1, hide: 1 }, 4: { repair: 1, swim: 1 }, 5: { leadership: 1, tactic: 1 }, 6: { trade: 1 }, 7: { animal: 1, endurance: 1 } };
+const reskillGame = (extra) => (g) => {
+  g.skills = SHAMAN_SKILLS();
+  g.Character.money = 5000;
+  g.applySkills = true;
+  const orig = g.JobList.getJobById;
+  g.JobList.getJobById = (id) => {
+    const j = orig(id);
+    return j ? Object.assign(j, { skills: RESKILL_JOB_SKILLS[id] }) : j;
+  };
+  if (extra) extra(g);
+};
+const LEARNED_TPL = () => ({ modifier: 'sub', str: true, data: { attribute_modifications: {}, skill_modifications: {}, attribute_points_used: 0, skill_points_used: 0 }, sign: -1, by: 'watched', at: Date.now() });
+async function runShaman(T, max) {
+  for (let i = 0; i < (max || 40) && (i === 0 || T.state.shift); i++) {
+    T.caches.shiftWait = 0;
+    await T._.maybeShift();
+  }
+}
+
+test('v2.0.6 jobs build: job skills first, then health, riding, duels last; new points follow it', async () => {
+  const { g, T } = boot(reskillGame());
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  await T._.loadSkillOverview(true);
+  const w = T._.jobsWeights();
+  for (const k of ['endurance', 'animal', 'repair', 'swim', 'aim', 'hide']) assert.ok(w[k] > 0, 'job skill ' + k + ': ' + JSON.stringify(w));
+  assert.ok(w.ride > 0.09 && w.health > 0, 'riding and health: ' + JSON.stringify(w));
+  assert.ok(w.endurance > w.punch, 'a skill of two good jobs counts more than a duel-only skill');
+  assert.ok(!w.trade, 'Bank robbery is ~890 labor points away: its skill gets nothing: ' + JSON.stringify(w));
+  g.jsp = { 4: -3 }; // Gold prospecting (the best XP) 3 labor points short: worth opening, its skills count double
+  await T._.loadJobs(true);
+  const w2 = T._.jobsWeights();
+  assert.ok(w2.repair > w.repair && w2.swim > w.swim, 'the job a few points away pulls its skills: ' + JSON.stringify(w2));
+  g.jsp = null;
+  await T._.loadJobs(true);
+  const sum = Object.values(w).reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(sum - 1) < 1e-9, 'shares add up to 1: ' + sum);
+  assert.ok(['strength', 'flexibility', 'dexterity', 'charisma'].includes(T._.jobsAttr()));
+  // new level points: the attribute to the jobs attribute, 3 skill points by the jobs build
+  T.state.settings.skillFocus = 'jobs';
+  assert.equal(T._.skillFocusNow(), 'jobs');
+  const p = T._.skillPlanFor(1, 3);
+  assert.deepEqual(Object.keys(p.attrs), [T._.jobsAttr()]);
+  assert.equal(Object.values(p.skills).reduce((a, b) => a + b, 0), 3);
+  assert.match(p.notes.join(' '), /jobs & quests build/);
+  // on a character without duels: no duel-only skills in it
+  const h = boot(reskillGame((g) => (g.Character.name = 'HelperChar')));
+  Object.assign(h.T.state.settings, { helperName: 'HelperChar', noDuels: true }); // v2.1.4: duels off by setting
+  await h.T._.loadJobs();
+  const hw = h.T._.jobsWeights();
+  assert.ok(!hw.punch && !hw.appearance, JSON.stringify(hw));
+});
+
+test('v2.0.6 one-time reskill: the plan per build, a limit to start, a day at a time, one point a call, stops at the limit', async () => {
+  const { g, T } = boot(reskillGame());
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  await T._.loadSkillOverview(true);
+  // balanced (the main): duel skills stay; jobs (the secondary): duel skills over their share can move
+  const bal = T._.reskillPlan('balanced');
+  const jobs = T._.reskillPlan('jobs');
+  assert.ok(!bal.from.punch && !bal.from.dodge, 'balanced never lowers duel skills: ' + JSON.stringify(bal.from));
+  assert.ok(jobs.from.punch > 0, 'jobs build moves Vigor: ' + JSON.stringify(jobs.from));
+  assert.ok(jobs.total > 13, 'more than a day: ' + jobs.total);
+  assert.equal(T._.reskillBuild(), 'jobs', 'auto = jobs & quests first on both (v2.1.0)');
+  // no limit, no start
+  assert.match(T._.startReskill('jobs', 0), /dollar limit/);
+  assert.equal(T.state.reskill, undefined);
+  // learned shaman, $50 a point; limit $700
+  T.state.settings.reskillPerDay = 10; // a day at a time (v2.1.0 default: all at once)
+  T.state.shamanTpl = LEARNED_TPL();
+  T.state.shamanCost = 50;
+  g.TaskQueue.queue = [];
+  assert.equal(T._.startReskill('jobs', 700), '');
+  assert.equal(T.state.reskill.status, 'running');
+  assert.equal(T.state.settings.skillFocus, 'jobs', 'new points follow the build');
+  assert.match(logText(T), /One-time reskill started \(jobs & quests first\)/);
+  // day 1: 10 points, one per call
+  await runShaman(T);
+  assert.equal(T.state.shift, null);
+  assert.equal(g.shamanCalls.length, 10);
+  for (const c of g.shamanCalls) {
+    assert.equal(c.modifier, 'sub');
+    assert.equal(Object.values(c.d.skill_modifications).reduce((a, b) => a + Math.abs(b), 0), 1, 'one point a call');
+  }
+  assert.equal(T.state.reskill.done, 10);
+  assert.equal(T.state.reskill.spent, 500);
+  assert.equal(g.Character.money, 4500);
+  assert.ok(T.state.reskill.nextAt > Date.now() + 23 * 3600000, 'the next day in a day');
+  assert.match(logText(T), /One-time reskill, day 1: moved .* for \$500\. In all: 10 of \d+ points, \$500 of \$700/);
+  assert.equal(g.skills.open_skillPoints, 0, 'every freed point went back in');
+  // nothing more today; the bot's own shifts wait while it runs
+  T.state.settings.shamanAuto = true;
+  T.state.shiftLast = 0;
+  T.caches.shiftWait = 0;
+  await T._.maybeShift();
+  assert.equal(T.state.shift, null);
+  // day 2: $200 left -> 3 points ($150), then the next one (~$62) would pass the limit
+  T.state.reskill.nextAt = 0;
+  T.caches.shiftWait = 0;
+  await T._.maybeShift();
+  await runShaman(T);
+  assert.equal(T.state.reskill.done, 13);
+  assert.equal(T.state.reskill.spent, 650);
+  assert.equal(T.state.reskill.status, 'limit');
+  assert.equal(T.state.shift, null);
+  assert.match(logText(T), /paused at your dollar limit: 13 of \d+ points moved for \$650 of \$700/);
+  // go on: the new limit must be above what is spent
+  assert.match(T._.resumeReskill(600), /above the \$650/);
+  assert.equal(T._.resumeReskill(2000), '');
+  assert.equal(T.state.reskill.status, 'running');
+  assert.ok(T._.stopReskill('test'));
+  assert.equal(T.state.reskill.status, 'stopped');
+});
+
+test('v2.0.6 one-time reskill: price unknown -> the first day is one step for you; what you pay counts; it ends when nothing is left', async () => {
+  const { g, T } = boot(reskillGame());
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  await T._.loadSkillOverview(true);
+  g.TaskQueue.queue = [];
+  T.state.settings.reskillPerDay = 4;
+  g.Character.money = 20000;
+  assert.equal(T._.startReskill('balanced', 10000), '');
+  const total = T.state.reskill.total;
+  T.caches.shiftWait = 0;
+  await T._.maybeShift();
+  const sh = T.state.shift;
+  assert.equal(sh.status, 'semi');
+  assert.equal(sh.total, Math.min(4, total));
+  assert.match(logText(T), /One-time reskill, day 1, one step for you .*your reskill limit has \$10,?000 left/);
+  assert.deepEqual(T.shamanPermit.from, sh.from, 'the helper script lets exactly these through');
+  assert.ok(T._.shiftDraining(), 'no new tasks while it waits for you (the shaman needs an empty queue)');
+  assert.match(logText(T), /adds no new tasks for up to 3 h/);
+  // you, at the shaman: those points out, $50 each
+  const mods = {};
+  for (const k of Object.keys(sh.from)) mods[k] = -sh.from[k];
+  await new Promise((res) => Ajax.remoteCall('skill', 'save_skill_changes', { modifier: 'sub', data: JSON.stringify({ attribute_modifications: {}, skill_modifications: mods, attribute_points_used: 0, skill_points_used: -sh.total }) }, res));
+  assert.equal(T.state.reskill.spent, 50 * sh.total);
+  assert.equal(T.state.shamanCost, 50);
+  T.caches.skillWait = 0;
+  await T._.maybeSkills();
+  assert.equal(T.state.shift, null);
+  assert.equal(T.state.reskill.done, sh.total);
+  assert.match(logText(T), /One-time reskill, day 1 \(by hand\): moved/);
+  assert.ok(!T._.shiftDraining(), 'day done: normal work again');
+  // the following days run by themselves until the plan is empty
+  for (let d = 0; d < 20 && T.state.reskill.status === 'running'; d++) {
+    T.state.reskill.nextAt = 0;
+    T.caches.shiftWait = 0;
+    await T._.maybeShift();
+    await runShaman(T);
+  }
+  assert.equal(T.state.reskill.status, 'done');
+  assert.match(logText(T), /One-time reskill done \(balanced\): \d+ points moved for \$\d/);
+  await T._.loadSkillOverview(true);
+  assert.equal(T._.reskillPlan('balanced').total, 0, 'nothing left to move');
+  assert.ok(T.state.reskill.spent <= 10000);
+});
+
+test('v2.0.6 one-time reskill: the helper script saying no stops it (nothing learned is dropped); a queued task waits', async () => {
+  const { g, T } = boot(reskillGame((g) => (g.shamanReply = () => ({ error: true, msg: 'no skill reset (only the skill shift AutoFarm announces, with allowShaman on)' }))));
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  await T._.loadSkillOverview(true);
+  T.state.shamanTpl = LEARNED_TPL();
+  T.state.shamanCost = 50;
+  assert.equal(T._.startReskill('jobs', 500), '');
+  // a task is queued: the day waits for an empty queue (nothing queued is touched)
+  g.TaskQueue.queue = [{ type: 'job', data: { job: { id: 7 }, duration: 600 }, queueId: 1 }];
+  T.caches.shiftWait = 0;
+  await T._.maybeShift();
+  assert.ok(T.state.shift && T.state.shift.status === 'queued');
+  assert.ok(T._.shiftDraining(), 'no new tasks meanwhile');
+  assert.ok(T._.shiftCashNeed() > 0, 'its price is kept out of the bank');
+  assert.equal(g.TaskQueue.queue.length, 1);
+  g.TaskQueue.queue = [];
+  T.caches.shiftWait = 0;
+  await T._.maybeShift();
+  assert.equal(T.state.reskill.status, 'stopped');
+  assert.match(logText(T), /helper script blocks the shaman/);
+  assert.ok(!T.state.shamanTpl.bad, 'the learned request stays good');
+});
+
+// ---------------------------------------------------------------- v2.0.7: the duel energy budget, the job-danger guard
+test('v2.0.7 duel energy budget: duels use at most a share of the day\'s energy; jobs count as they finish; daily-order duels and 0 = no limit', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.Character.health = 440;
+  });
+  Object.assign(T.state.settings, { duelNpc: true, duelRisk: 'balanced', duelEnergyPct: 33 });
+  await T._.loadJobs();
+  const at = Date.now();
+  // 4 saloon duels today at 12 energy = 48; the next (12) would make 60 of a 150 bar: over 33 %
+  T.state.duelHist = [1, 2, 3, 4].map((i) => ({ at: at - i * 60000, kind: 'npc', won: true, xp: 40, energy: 12 }));
+  assert.equal(T._.duelEnergyToday(), 48);
+  assert.equal(T._.duelEnergyOk('npc'), false);
+  assert.match(logText(T), /Duels wait: they used 48 of the 48 energy spent today/);
+  const n0 = g.calls.length;
+  T.state.duels = { day: T._.localDate(new Date()), n: 5, pauseUntil: 0 }; // v2.0.9: past the first 5 (those only need the odds)
+  assert.equal(await T._.maybeDuelNpc(), false);
+  assert.ok(!g.calls.slice(n0).some((c) => c[1] === 'duel'), 'no duel asked for');
+  // jobs finish: their energy counts (a 10 min Tending cotton = 5 energy, read from the queue as it goes)
+  const task = { type: 'job', data: { job: { id: 7 }, duration: 600 }, queueId: 777 };
+  g.TaskQueue.queue = [task];
+  T._.trackQueue(g.TaskQueue.queue);
+  g.TaskQueue.queue = [];
+  T._.trackQueue(g.TaskQueue.queue);
+  assert.equal(T._.workEnergyToday(), 5);
+  T.state.days.ework.n = 200; // a day of jobs
+  assert.equal(T._.duelEnergyOk('npc'), true, '60 of 260 is under 33 %');
+  // daily-order duels don't count; 0 = no limit
+  T.state.days.ework.n = 0;
+  T.state.duelHist.forEach((d) => (d.daily = true));
+  assert.equal(T._.duelEnergyToday(), 0);
+  assert.equal(T._.duelEnergyOk('npc'), true);
+  T.state.duelHist.forEach((d) => delete d.daily);
+  T.state.settings.duelEnergyPct = 0;
+  assert.equal(T._.duelEnergyOk('npc'), true);
+  // yesterday's duels don't count either
+  T.state.settings.duelEnergyPct = 33;
+  T.state.duelHist.forEach((d) => (d.at -= 2 * 86400000));
+  assert.equal(T._.duelEnergyToday(), 0);
+});
+
+test('v2.0.7 job-danger guard: the shaman never lowers a skill the jobs you work most use; switch it off and it may', async () => {
+  const { T } = boot(reskillGame());
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  await T._.loadSkillOverview(true);
+  const before = T._.reskillPlan('balanced');
+  assert.ok(before.from.build > 0, 'without work history Construction moves: ' + JSON.stringify(before.from));
+  // you worked Sugar cane (Stamina, Construction) 40 times
+  T.state.report = { since: Date.now(), runMs: 0, quests: [], accepted: [], jobs: { '2:600': { j: 2, d: 600, n: 40, e: 200, xp: 800 } }, items: {}, bagSeen: {}, crafted: {}, sold: {}, soldMoney: 0, sleeps: 0, sleepMs: 0 };
+  assert.deepEqual(T._.workedJobs(5).map((x) => x.name), ['Sugar cane']);
+  const p = T._.reskillPlan('balanced');
+  assert.ok(!p.from.build && !p.from.endurance, 'Construction and Stamina stay: ' + JSON.stringify(p.from));
+  assert.match(p.notes.join(' '), /kept for the jobs you work most \(Sugar cane\)[^:]*: Construction/);
+  assert.ok(p.total < before.total);
+  // the bot's own daily shift follows the same rule
+  assert.ok(!T._.shiftPlan(5).from.build);
+  T.state.settings.shiftKeepWorked = false;
+  assert.ok(T._.reskillPlan('balanced').from.build > 0);
+});
+
+test('v2.0.8 look-ahead (tw-db.info): holding "The sword master" (538), the 2 planks step 539 at Little Eagle wants are farmed before the trip and kept', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.itemDefs[2106000] = { item_id: 2106000, name: 'Wooden boards', image: 'https://cdn.example/images/items/yield/planks.png', sell_price: 5 };
+    g.quests = [{ id: 538, title: 'The sword master (Save the saloon, part 2)', accepted: true, finishable: false, requirements: [req('The sword master', null)] }];
+  });
+  await T._.loadJobs();
+  await T._.loadMap();
+  await T._.loadQuests(true);
+  const la = T._.lookAheadQuests();
+  assert.deepEqual(la.map((x) => x.qid), [539, 540, 541], 'the next three steps, all at Little Eagle');
+  assert.equal(la[0].place, 'Little Eagle');
+  assert.equal(la[0].reqs.length, 1);
+  assert.equal(T._.baseId(la[0].reqs[0].itemId), 2106, 'found by its picture (planks.png)');
+  assert.equal(la[0].reqs[0].count, 2);
+  assert.deepEqual(la[1].jobs, ['Tanning deer skin (4x)']);
+  const need = T._.itemNeeds([], T._.orderedQuests()).find((e) => e.base === 2106);
+  assert.ok(need && need.need === 2, 'gathered before the trip');
+  assert.equal(T._.questReserve()[2106], 2, 'not sold meanwhile');
+  assert.equal(T._.questsIdleNow([], g.Character.position), false, 'the far trip waits until they are gathered');
+  T.state.settings.queueSlots = 1;
+  await T.step();
+  assert.deepEqual(queued(g), ['Picking cotton@15'], 'the cotton job (drops them) queued');
+  assert.match(logText(T), /Look-ahead \(tw-db\.info\): after "The sword master \(Save the saloon, part 2\)" comes "The sword master \(Save the saloon, part 2\)" at Little Eagle: 2× Wooden boards gathered before the trip/);
+  assert.match(logText(T), /there, after accepting: Tanning deer skin \(4x\)/);
+});
+
+test('v2.0.8 look-ahead: a step you already hold is not looked ahead; a saloon step ends it; switched off -> nothing; name fallback', async () => {
+  const { T } = boot((g) => {
+    g.itemDefs[2106000] = { item_id: 2106000, name: 'Planks' }; // no picture: found by its name
+    g.quests = [
+      { id: 538, title: 'The sword master (Save the saloon, part 2)', accepted: true, requirements: [req('The sword master', null)] },
+      { id: 539, title: 'The sword master (Save the saloon, part 2)', accepted: true, requirements: [req('Planks 0/2', 'inventory_changed', 2106000, 2)] },
+      { id: 22, title: 'Unforgiven (Unforgiven)', accepted: true, requirements: [req('Defeat Unforgiven', null)] },
+    ];
+  });
+  await T._.loadJobs();
+  await T._.loadQuests(true);
+  assert.deepEqual(T._.lookAheadQuests().map((x) => x.qid), [540, 541], '539 is yours already; 542 is given in town');
+  assert.equal(T._.laItem('planks'), 2106);
+  T.state.settings.questLookAhead = false;
+  assert.deepEqual(T._.lookAheadQuests(), []);
+});
+
+test('v2.0.9 duel session: jobs queued -> no new tasks and no duel until the queue is empty; then the duel set, then the duel; nothing else until it is fought', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.Character.duelLevel = 20;
+    g.Character.health = 440;
+    g.Character.money = 50;
+    g.opponents = [{ player_id: 3, player_name: 'Easy', duellevel: 12, town_name: 'Elsewhere', way_time: 120 }];
+    g.itemDefs[3001000] = { item_id: 3001000, name: 'Old hat', type: 'head' };
+    g.itemDefs[3003000] = { item_id: 3003000, name: 'Duel hat', type: 'head' };
+    g.worn.head = 3001000;
+    g.bag[3003000] = 1;
+    g.bestSkillSet = [3003000];
+    g.TaskQueue.queue = [Object.assign(g.TaskJob(7, 1020, 1000, 600), { queueId: 9100, __twaf: true })]; // the bot's own job
+  });
+  globalThis.TaskDuel = function (pid) {
+    return { type: 'duel', data: { player_id: pid } };
+  };
+  try {
+    Object.assign(T.state.settings, { duelNpc: false, queueSlots: 4 });
+    T.state.defaultWear = { head: 3001000 };
+    await T._.loadJobs();
+    await T._.loadMap();
+    T.caches.bestXpPE = { at: Date.now(), v: 0.1 };
+    await T.step();
+    assert.match(logText(T), /Duel time: a duel against Easy\. No new tasks until the queue is done/);
+    assert.deepEqual(g.TaskQueue.queue.map((t) => t.type), ['job'], 'your job stays, nothing added, no duel yet');
+    assert.equal(g.calls.filter((c) => c[0] === 'carry').length, 0, 'no clothes change while a job is queued');
+    await T.step();
+    assert.deepEqual(g.TaskQueue.queue.map((t) => t.type), ['job'], 'still waiting');
+    g.TaskQueue.queue = []; // the job is done
+    await T.step();
+    assert.deepEqual(g.calls.filter((c) => c[0] === 'carry').map((c) => c[1]), [3003000], 'the duel set first');
+    assert.deepEqual(g.TaskQueue.queue.map((t) => t.type), ['duel'], 'then the duel');
+    assert.equal(T.state.duelSess.phase, 'wait');
+    await T.step();
+    assert.deepEqual(g.TaskQueue.queue.map((t) => t.type), ['duel'], 'nothing else while it is queued');
+    g.TaskQueue.queue = []; // fought
+    await T.step();
+    assert.equal(T.state.duelSess, null);
+    assert.ok(g.calls.filter((c) => c[0] === 'carry').map((c) => c[1]).indexOf(3001000) >= 0, 'normal clothes back');
+    assert.ok(g.TaskQueue.queue.length > 0 && g.TaskQueue.queue.every((t) => t.type === 'job'), 'back to work');
+  } finally {
+    delete globalThis.TaskDuel;
+  }
+});
+
+test('v2.0.9 duels on by default (balanced: 3 player, 10 NPC a day, bounties); old settings switched on once; the first 5 NPC duels only need the odds', async () => {
+  const fresh = boot();
+  const s0 = fresh.T.state.settings;
+  assert.deepEqual([s0.duelPlayers, s0.duelNpc, s0.bountyHunt, s0.duelSession, s0.duelRisk, s0.duelPlayersPerDay, s0.duelNpcPerDay, s0.duelNpcMin], [true, true, true, true, 'balanced', 3, 10, 5]);
+  const old = boot(null, { running: true, settingsVersion: 16, settings: { duelPlayers: false, duelNpc: false, duelRisk: 'off', duelPlayersPerDay: 0, duelNpcPerDay: 0 } });
+  const s1 = old.T.state.settings;
+  assert.deepEqual([s1.duelPlayers, s1.duelNpc, s1.duelRisk, s1.duelPlayersPerDay, s1.duelNpcPerDay], [true, true, 'balanced', 3, 10]);
+  const later = boot(null, { running: true, settingsVersion: 17, settings: { duelNpc: false } });
+  assert.equal(later.T.state.settings.duelNpc, false, 'switched off after 2.0.9: stays off');
+  // jobs pay far more than an NPC duel: the first 5 still go (odds only), the 6th does not
+  const { g, T } = boot((g) => {
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.Character.health = 440;
+    g.duelData = { npcs: { arrival_delay: 0, npcs: [{ duelnpc_id: 1, npc_name: 'Drunk', npc_level: 5, arrival_delta: 0 }] } };
+    g.duelResults = [1, 2, 3, 4, 5, 6, 7].map(() => ({ error: false, health: 440, experience: 20, data: { duelResult: 'You won' } }));
+  });
+  Object.assign(T.state.settings, { duelEnergyPct: 0 });
+  T.caches.bestXpPE = { at: Date.now(), v: 999 };
+  for (let i = 0; i < 7; i++) await T._.maybeDuelNpc({ session: true });
+  assert.equal(g.calls.filter((c) => c[2] === 'duel_npc').length, 5);
+});
+
+test('v2.0.9 sleep: a full queue waits for a slot (no "did not add" loop); a refused sleep says why and waits 10 minutes', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.health = 30; // 7 %
+    g.TaskQueue.queue = [1, 2, 3, 4].map((i) => Object.assign(g.TaskJob(7, 1020, 1000, 600), { queueId: 9200 + i }));
+  });
+  await T.step();
+  assert.equal(g.TaskQueue.queue.filter((t) => /sleep/.test(t.type)).length, 0);
+  assert.doesNotMatch(logText(T), /did not add the sleep task/);
+  // refused: one line with the game's words, then 10 minutes of quiet
+  g.TaskQueue.queue = [];
+  const orig = g.TaskQueue.add;
+  g.TaskQueue.add = () => {};
+  T.caches.taskErr = { at: Date.now(), msg: 'You cannot sleep now.' };
+  await T._.goSleep('HP is low', 80, 75);
+  await T._.goSleep('HP is low', 80, 75);
+  g.TaskQueue.add = orig;
+  const lines = T.state.log.filter((l) => /did not add the sleep task/.test(l.m));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].m, /"You cannot sleep now\."\)\. Trying again in 10 minutes/);
+});
+
+test('v2.1.0 quest fights to win go in the duel session (duel set on, queue empty); a loss the quest wants is fought in normal clothes', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.Character.health = 440;
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.duelData = { npcs: { arrival_delay: 0, npcs: [{ duelnpc_id: 5, npc_name: 'Henchman', npc_level: 20, arrival_delta: 0 }] } };
+    g.duelResults = [{ error: false, health: 400, data: { duelResult: 'You won' } }];
+    g.quests = [{ id: 71, title: '3 henchmen (Unforgiven)', accepted: true, requirements: [req('Defeat Henchman', null)] }];
+    g.itemDefs[3001000] = { item_id: 3001000, name: 'Old hat', type: 'head' };
+    g.itemDefs[3003000] = { item_id: 3003000, name: 'Duel hat', type: 'head' };
+    g.worn.head = 3001000;
+    g.bag[3003000] = 1;
+    g.bestSkillSet = [3003000];
+  });
+  Object.assign(T.state.settings, { duelNpc: false, duelPlayers: false });
+  T.state.defaultWear = { head: 3001000 };
+  await T._.loadQuests(true);
+  assert.equal(await T._.questFights(), false, 'not outside a session');
+  await T._.duelStep([]);
+  assert.match(logText(T), /Duel time: quest fights/);
+  const carries = g.calls.filter((c) => c[0] === 'carry').map((c) => c[1]);
+  const fight = g.calls.findIndex((c) => c[2] === 'duel_npc');
+  assert.ok(fight > 0 && carries[0] === 3003000, 'duel hat on first');
+  assert.ok(g.calls.findIndex((c) => c[0] === 'carry' && c[1] === 3003000) < fight, '... before the fight');
+  assert.match(logText(T), /Quest fight for "3 henchmen \(Unforgiven\)": beat Henchman\./);
+  assert.match(logText(T), /Duel session done: 1 quest fight/);
+  assert.equal(carries[carries.length - 1], 3001000, 'normal hat back');
+});
+
+test('v2.1.0 far quests: the walk uses the giver key from the location reply, not the minimap number', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.Character.money = 50;
+  });
+  await T._.loadJobs();
+  T.state.locInfo = { 2: { at: Date.now(), x: 1500, y: 1300, name: 'Little Eagle', ekey: 'tiny_eagle', quests: [] } };
+  assert.equal(T._.walkKey('2'), 'tiny_eagle');
+  assert.equal(T._.walkKey('9'), '9', 'no key known: the number');
+  T.state.settings.workOnTheWay = false;
+  Object.assign(T.state.settings, { duelSession: false });
+  T.state.trip = { key: '2', x: 1500, y: 1300, name: 'The sword master (quest location 2)', when: 'now', bank: false, phase: 'go', walks: 0, at: Date.now() };
+  assert.equal(await T._.tripStep([]), true);
+  const w = g.TaskQueue.queue.find((t) => t.type === 'walk');
+  assert.equal(w.post.unitId, 'tiny_eagle');
+  assert.equal(w.post.type, 'questgiver');
+  const p = T._.findPlace('Little Eagle');
+  assert.equal(p.key, 'tiny_eagle');
+});
+
+test('v2.1.0 shaman: the bot clears its own waiting tasks (yours stay, the running one finishes); one big reskill by default; settings check', async () => {
+  const { g, T } = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+    g.Character.money = 1000;
+    g.TaskQueue.queue = [
+      Object.assign(g.TaskJob(7, 1020, 1000, 600), { queueId: 9301, __twaf: true, data: Object.assign(g.TaskJob(7, 1020, 1000, 600).data || {}, { date_start: Math.floor(Date.now() / 1000) - 60 }) }),
+      Object.assign(g.TaskJob(7, 1020, 1000, 600), { queueId: 9302, __twaf: true }),
+      Object.assign(g.TaskJob(1, 1050, 1000, 600), { queueId: 9303 }),
+    ];
+  });
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  T.state.shamanTpl = LEARNED_TPL();
+  await T._.loadSkillOverview(true);
+  T._.queueShift(T._.shiftPlan(2), 'auto');
+  T.caches.shiftWait = 0;
+  await T._.maybeShift();
+  const cancel = g.calls.find((c) => c[1] === 'task' && c[2] === 'cancel');
+  assert.ok(cancel, 'cancel sent');
+  assert.deepEqual(Object.values(cancel[3].tasks).map((t) => t.queueId), [9302], 'only the waiting one of the bot');
+  assert.match(logText(T), /Cleared 1 waiting task of the bot for the shaman/);
+  assert.equal(T._.reskillChunk(), 9999, 'one big reskill: all at once');
+  Object.assign(T.state.settings, { stuckReloadMin: 3, energyFirst: false, wakeEnergyPct: 95 });
+  const fixes = T._.reasonSettings();
+  assert.equal(T.state.settings.stuckReloadMin, 10);
+  assert.equal(T.state.settings.energyFirst, true);
+  assert.equal(T.state.settings.wakeEnergyPct, 80);
+  assert.ok(fixes.length >= 3);
+  assert.match(logText(T), /Settings check: stuckReloadMin: 3 → 10/);
+});
+
+test('v2.1.0 restructure assumes no gear bonus: a key job kept doable on your own points, not on what your clothes add', async () => {
+  const { T } = boot();
+  T.caches.skillOv = { at: Date.now(), attrs: {}, skills: {}, bonus: { build: 10 } };
+  const x = { j: { lp: 25 }, w: { build: 2, punch: 1 } };
+  assert.equal(T._.lpNoBonus(x), 5, '25 labor points, 20 of them from clothes');
+});
+
+
+test('v2.1.2 "trying to get unknown quest employer id": that location is not asked again for a week; the place giver key is used instead', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+  });
+  await T._.loadJobs();
+  await T._.loadMap();
+  T.caches.map.questLocs = { 2: [[1500, 1300]] };
+  const orig = globalThis.Ajax.remoteCall;
+  let asked = 0;
+  globalThis.Ajax.remoteCall = function (win, action, params, cb) {
+    if (win === 'quest_employer') {
+      asked++;
+      return cb({ error: true, msg: 'trying to get unknown quest employer id' });
+    }
+    return orig.apply(this, arguments);
+  };
+  try {
+    await T._.identifyLocations();
+    assert.equal(asked, 1);
+    assert.ok(T.state.locInfo[2].bad);
+    assert.match(logText(T), /Quest location 2: the game does not know it as a quest giver/);
+    T.caches.locWait = 0;
+    await T._.identifyLocations();
+    assert.equal(asked, 1, 'not asked again');
+    assert.equal(T._.walkKey('2', 'The sword master (quest location 2)'), 'tiny_eagle');
+    assert.equal(T._.placeGiver("Chivington's farm"), 'chivington');
+    // a giver key the game doesn't know is not asked again on arrival either
+    await T._.atGiver({ key: '8', x: 1, y: 1, name: 'Master Field Cook' }, true);
+    T.state.atGiverDone = {};
+    await T._.atGiver({ key: '8', x: 1, y: 1, name: 'Master Field Cook' }, true);
+    assert.equal(asked, 2);
+  } finally {
+    globalThis.Ajax.remoteCall = orig;
+  }
+});
+
+// ---------------------------------------------------------------- v2.1.3: dropped tasks, wake to fill the queue,
+// repeatable quests off, quests that can't be finished, same-series items, places, quieter log
+test('v2.1.3 a task the game drops right after queueing is not a run: no counting, the job waits 30 min; a kept task counts', async () => {
+  const { g, T } = boot((g) => (g.Character.energy = 150));
+  await T._.loadJobs();
+  T.state.settings.dropCheckMs = 30;
+  T.state.reqRuns = { 'q1:7': { p: 0, n: 0, stuckAt: 0 } };
+  const add0 = g.TaskQueue.add.bind(g.TaskQueue);
+  g.TaskQueue.add = (t) => {
+    add0(t);
+    setTimeout(() => g.TaskQueue.queue.pop(), 5); // shown, then dropped by the game
+  };
+  const p = { kind: 'job', jobId: 7, x: 1020, y: 1000, duration: 600, cost: 5, reqKey: 'q1:7', why: 'Tending cotton 10m' };
+  assert.equal(await T._.addJob(p), false);
+  assert.equal(T.state.reqRuns['q1:7'].n, 0, 'not counted as a run');
+  assert.ok(T.state.blacklist[7] > Date.now() + 25 * 60000, 'that job waits 30 min');
+  assert.match(logText(T), /The game dropped Tending cotton right after it was queued \(no reason given\): not counted as a run/);
+  // the game keeps it: counted as before
+  g.TaskQueue.add = add0;
+  delete T.state.blacklist[7];
+  assert.equal(await T._.addJob(p), true);
+  assert.equal(T.state.reqRuns['q1:7'].n, 1);
+  assert.equal(g.TaskQueue.queue.length, 1);
+});
+
+test('v2.1.3 asleep with quest work waiting: up once the energy fills the queue (or finishes the step), not for one run', async () => {
+  const { T } = boot((g) => {
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.quests = [{ id: 51, title: 'Long watch', accepted: true, requirements: [req('Guarding the fort (0 minutes / 3 hours)', 'task-finish-job', 5, 1)] }];
+  });
+  Object.assign(T.state.settings, { smartWake: true, questPriority: true, questWakeEnergy: 20, queueSlots: 4 });
+  await T._.loadJobs();
+  await T._.loadMap();
+  await T._.loadQuests(true);
+  const r = T._.planQuests([], { x: HOME.x, y: HOME.y });
+  assert.equal(r.plan.cost, 12, 'one hour runs');
+  assert.equal(r.plan.energyNeed, 36, 'three of them');
+  const w = T._.wakeTarget({ type: 'sleep' });
+  assert.equal(w.e, Math.ceil((100 * 36) / 150), 'up at 36 energy (the whole step), not at 20');
+});
+
+test('v2.1.3 repeatable quests are off: not worked on (finished ones still turned in); the switch brings them back', async () => {
+  const { T } = boot((g) => {
+    g.quests = [
+      { id: 61, title: 'Escort (Repeatable quests)', accepted: true, requirements: [req('Guarding the fort (0 minutes / 30 minutes)', 'task-finish-job', 5, 1)] },
+      { id: 62, title: 'Wily coyotes (Repeatable quests)', accepted: true, finishable: true, requirements: [] },
+      { id: 63, title: 'Berries for Maya', accepted: true, requirements: [req('Berries 0/3', 'inventory_changed', 2101000, 3)] },
+    ];
+  });
+  await T._.loadJobs();
+  await T._.loadQuests(true);
+  assert.equal(T.state.settings.workRepeatable, false);
+  assert.deepEqual(T._.orderedQuests().map((q) => q.id), [62, 63], 'the unfinished repeatable one waits; the finished one is still turned in');
+  T.state.settings.workRepeatable = true;
+  assert.deepEqual(T._.orderedQuests().map((q) => q.id), [61, 62, 63]);
+});
+
+test('v2.1.3 quests that can\'t be finished count little; an item no job gives comes from the same-series quest, which goes first', async () => {
+  const { T } = boot((g) => {
+    g.quests = [
+      { id: 71, title: 'Grandma in the North (The Last Frontier)', accepted: true, requirements: [req('Union flag 0/1', 'inventory_changed', 2104000, 1), req('Berries 0/2', 'inventory_changed', 2101000, 2)] },
+      { id: 72, title: 'The coats (The Last Frontier)', accepted: true, requirements: [req('Sugar 0/2', 'inventory_changed', 2102000, 2)] },
+      { id: 73, title: 'A flag for the town (Lonely)', accepted: true, requirements: [req('Union flag 0/1', 'inventory_changed', 2104000, 1), req('Berries 0/1', 'inventory_changed', 2101000, 1)] },
+      { id: 74, title: 'To the weapons (Fort battle)', accepted: true, requirements: [req('Fort battle completed: 0/1', null)] },
+      { id: 75, title: 'Meeting with the Chief (New worlds)', accepted: true, requirements: [req("Go to Waupee's Indian village", null)] },
+    ];
+  });
+  await T._.loadJobs();
+  await T._.loadMap();
+  await T._.loadQuests(true);
+  const r = T._.planQuests([], { x: 1000, y: 1000 });
+  const b = r.blocked;
+  assert.ok(!b.has(71), 'Grandma: the flag comes from "The coats" (same series)');
+  assert.ok(b.feeds.has(72), '"The coats" goes first');
+  assert.match(b.get(73), /no way to get Union flag/);
+  assert.match(b.get(74), /needs you: Fort battle completed/);
+  assert.match(b.get(75), /nobody knows where Waupee's Indian village is/);
+  const log = logText(T);
+  assert.match(log, /No job drops Union flag .*comes from "The coats \(The Last Frontier\)" \(same series\), so that quest goes first/);
+  assert.match(log, /Quest "A flag for the town \(Lonely\)" can't be finished now \(no way to get Union flag/);
+  // Berries help Grandma (finishable) and the Lonely quest (blocked): Grandma's share counts fully, Lonely's at 0.15
+  const berries = r.cands.find((c) => /Berries/.test(c.why));
+  const sugar = r.cands.find((c) => /Sugar/.test(c.why));
+  assert.ok(berries && sugar, r.cands.map((c) => c.why).join(' | '));
+  assert.ok(sugar.value > 1.5, '"The coats" (feeds another quest) counts 1.5×: ' + sugar.value);
+});
+
+test('v2.1.3 places: learned the moment a "Go to" step ticks, picked by you on the Status tab, from the step\'s own link; the walk is a trip', async () => {
+  const { g, T } = boot((g) => {
+    g.questLocs = { 2: [[2800, 1000]], 14: [[1900, 1000]] };
+    g.quests = [{ id: 81, title: 'Meeting with the Chief (New worlds)', accepted: true, requirements: [req("Go to Waupee's Indian village", null)] }];
+  });
+  await T._.loadJobs();
+  await T._.loadMap();
+  await T._.loadQuests(true);
+  assert.deepEqual(T._.unknownPlaces().map((u) => u.name), ["Waupee's Indian village"]);
+  // you pick quest location 14 once
+  assert.ok(T._.setPlace("Waupee's Indian village", '14'));
+  const pl = T.state.places["waupee's indian village"];
+  assert.deepEqual([pl.x, pl.y, pl.loc, pl.key], [1900, 1000, '14', 'grandpa'], 'walks with the grandfather\'s giver key');
+  assert.equal(T._.unknownPlaces().length, 0);
+  const r = T._.planQuests([], { x: 1000, y: 1000 });
+  const go = r.cands.find((c) => c.kind === 'goto');
+  assert.ok(go && go.loc === '14', JSON.stringify(go && go.why));
+  assert.match(go.why, /walk to Waupee's Indian village \(the spot you picked\)/);
+  assert.equal(await T._.walkFor(go), true);
+  assert.deepEqual([T.state.trip.key, T.state.trip.ekey, T.state.trip.x, T.state.trip.phase], ['14', 'grandpa', 1900, 'go']);
+  // the step's own link: a minimap location number
+  const fromJs = T._.placeFromStep('Ghost town', { walkId: '2' });
+  assert.deepEqual([fromJs.x, fromJs.y, fromJs.loc], [2800, 1000, '2']);
+  // learned: "Go to Ghost town" ticks while you stand at 2800,1000
+  const prev = { list: [{ id: 90, reqs: [{ info: 'Go to Ghost town', solved: false }] }] };
+  const cur = { list: [{ id: 90, reqs: [{ info: 'Go to Ghost town', solved: true }] }] };
+  g.Character.position = { x: 2800, y: 1000 };
+  T._.learnPlaces(prev, cur);
+  const gt = T._.findPlace('Ghost town');
+  assert.deepEqual([gt.x, gt.y, gt.loc], [2800, 1000, '2']);
+  assert.match(logText(T), /Learned where Ghost town is \(2800,1000\)/);
+});
+
+test('v2.1.3 the planner\'s "no job drops X" lines are said once in 6 hours, also across page reloads', async () => {
+  const setup = (g) => (g.quests = [{ id: 91, title: 'A flag (Lonely)', accepted: true, requirements: [req('Union flag 0/1', 'inventory_changed', 2104000, 1)] }]);
+  const a = boot(setup);
+  await a.T._.loadJobs();
+  await a.T._.loadQuests(true);
+  a.T._.planQuests([], { x: 1000, y: 1000 });
+  assert.match(logText(a.T), /No job you can do drops Union flag/);
+  const saved = JSON.parse(JSON.stringify(a.T.state));
+  const b = boot(setup, saved); // a page reload
+  await b.T._.loadJobs();
+  await b.T._.loadQuests(true);
+  const n0 = b.T.state.log.length;
+  b.T._.planQuests([], { x: 1000, y: 1000 });
+  assert.ok(!b.T.state.log.slice(n0).some((l) => /No job you can do drops Union flag/.test(l.m)), 'not said again after the reload');
+});
+
+// ---------------------------------------------------------------- v2.1.4: compound durations, same-series loops,
+// waiting pickups, crafting when quests wait, job items open quests, commands, money limits
+test('v2.1.4 quest step durations with several units ("1 hour 4 minutes 45 seconds / 3 hours")', () => {
+  const { T } = boot();
+  assert.deepEqual(T._.parseStep('Putting up posters (1 hour 4 minutes 45 seconds / 3 hours)'), { kind: 'time', done: 3885, total: 10800 });
+  assert.deepEqual(T._.parseStep('Guarding the fort (11 minutes / 30 minutes)'), { kind: 'time', done: 660, total: 1800 });
+  assert.deepEqual(T._.parseStep('Serving in the army (3 hours)'), { kind: 'time', done: 0, total: 10800 });
+  assert.deepEqual(T._.parseStep('Cowboy (1/4)'), { kind: 'count', done: 1, total: 4 });
+});
+
+test('v2.1.4 same series: two quests pointing at each other both wait; an item on the market is a market item', async () => {
+  const { T } = boot((g) => {
+    g.quests = [
+      { id: 71, title: 'Grandma in the North (The Last Frontier)', accepted: true, requirements: [req('Union flag 0/1', 'inventory_changed', 2104000, 1)] },
+      { id: 72, title: 'The coats (The Last Frontier)', accepted: true, requirements: [req('Black headband 0/1', 'inventory_changed', 2105000, 1)] },
+    ];
+  });
+  await T._.loadJobs();
+  await T._.loadQuests(true);
+  let b = T._.planQuests([], { x: 1000, y: 1000 }).blocked;
+  assert.match(b.get(71) || '', /no way to get its item/);
+  assert.match(b.get(72) || '', /no way to get its item/);
+  assert.ok(!b.feeds.size);
+  // only one points across, and its item is listed on a market (over the limit): the other one is a market item
+  T.state.wanted = { 2105: { base: 2105, name: 'Black headband', market: { unit: 20000, buyNow: 20000, count: 1 }, offers: 6, quests: ['The coats'] } };
+  assert.ok(T._.onMarketItem(2105));
+  b = T._.planQuests([], { x: 1000, y: 1000 }).blocked;
+  assert.match(b.get(72) || '', /no way to get Black headband/);
+  assert.match(b.get(71) || '', /waits for "The coats \(The Last Frontier\)" \(same series\)/, 'Grandma waits for "The coats", which waits for its item');
+});
+
+test('v2.1.4 a bought item waiting at another market counts as had: not bought twice', async () => {
+  const { T } = boot((g) => (g.quests = [{ id: 81, title: 'The salt in the soup', accepted: true, requirements: [req('Union flag 0/1', 'inventory_changed', 2104000, 1)] }]));
+  await T._.loadJobs();
+  await T._.loadQuests(true);
+  assert.deepEqual(T._.questBuyList().map((e) => e.base), [2104]);
+  T.state.pickups = [{ town: { id: 9, name: 'Other Town', x: 1, y: 1 }, name: '1× Union flag', at: Date.now(), base: 2104, count: 1 }];
+  assert.deepEqual(T._.questBuyList(), [], 'on its way: nothing to buy');
+});
+
+test('v2.1.4 stops that only help quests that cannot be finished make way; quests all waiting: crafting materials before the XP grind', async () => {
+  const { T } = boot((g) => {
+    g.Character.energy = 150;
+    g.quests = [{ id: 91, title: 'A flag and berries (Lonely)', accepted: true, requirements: [req('Union flag 0/1', 'inventory_changed', 2104000, 1), req('Berries 0/3', 'inventory_changed', 2101000, 3)] }];
+  });
+  Object.assign(T.state.settings, { xpBackup: true, craftWhenIdle: true, autoCraft: true, farmMaterials: false });
+  T.state.chain = [{ id: 'q', type: 'quests' }];
+  T.state.materials = [{ id: 2102000, count: 5 }]; // stock list: Sugar
+  await T._.loadJobs();
+  await T._.loadMap();
+  await T._.loadQuests(true);
+  const r = T._.planQuests([], { x: 1000, y: 1000 });
+  assert.equal(r.plan, null, 'berries would only help a quest that cannot be finished');
+  assert.ok(r.blockedOnly >= 1);
+  const p = T._.planNextStop([], { x: 1000, y: 1000 });
+  assert.match(p.why, /quests all waiting, crafting: materials Sugar/);
+  T.state.settings.craftWhenIdle = false;
+  const p2 = T._.planNextStop([], { x: 1000, y: 1000 });
+  assert.match(p2.why || '', /backup/, 'without it: the XP grind');
+});
+
+test('v2.1.4 a job item that adds enough labor points keeps a quest open (it is used when the job comes up)', async () => {
+  const { g, T } = boot((g) => {
+    g.bagList = true;
+    g.jsp = { 5: 0 }; // Guarding the fort: a few labor points short
+    g.quests = [{ id: 1302, title: 'Bravery', accepted: true, requirements: [req('Fort duty (0 minutes / 30 minutes)', 'task-finish-job', 5, 1800)] }];
+  });
+  await T._.loadJobs(true);
+  await T._.loadQuests(true);
+  let b = T._.planQuests([], { x: 1000, y: 1000 }).blocked;
+  assert.match(b.get(1302) || '', /not enough labor points for Guarding the fort/);
+  g.itemDefs[3803000] = { item_id: 3803000, name: 'Strengthening Fancy jewelry', type: 'yield', usetype: 'use', usebonus: ['+50 labor points towards Work as a travelling merchant', '+50 labor points towards Guarding the fort', '+40 labor points towards Trading'], description: 'Uses: 5' };
+  g.bag[3803000] = 1;
+  assert.equal(T._.boostFor(T.caches.jobs.byId[5], 6).name, 'Strengthening Fancy jewelry');
+  b = T._.planQuests([], { x: 1000, y: 1000 }).blocked;
+  assert.ok(!b.has(1302), 'the jewelry opens it');
+});
+
+test('v2.1.4 commands (the command box): help, status, set (money only down), skip, place, reskill needs a number; all logged', async () => {
+  const { g, T } = boot((g) => {
+    g.questLocs = { 22: [[2800, 1000]] };
+    g.quests = [{ id: 95, title: 'The town drenched in fog (The ghost town)', accepted: true, requirements: [req('Go to Ghost town', null)] }];
+  });
+  await T._.loadJobs();
+  await T._.loadMap();
+  await T._.loadQuests(true);
+  assert.match(await T.cmd('help'), /reskill <dollars>/);
+  assert.match(await T.cmd('status'), /TW AutoFarm 2\.1\.\d+.*level 17/);
+  assert.match(await T.cmd('set duelrisk safe'), /Set duelrisk = safe/);
+  assert.equal(T.state.settings.duelRisk, 'safe');
+  assert.match(await T.cmd('set duelrisk crazy'), /can be: off, safe, balanced, bold, hunt/);
+  T.state.settings.marketBuyMax = 1000;
+  assert.match(await T.cmd('set buymax 5000'), /can only go down here/);
+  assert.equal(T.state.settings.marketBuyMax, 1000);
+  assert.match(await T.cmd('set buymax 400'), /Set buymax = 400/);
+  assert.equal(T.state.settings.marketBuyMax, 400);
+  assert.match(await T.cmd('set repeatable on'), /Set repeatable/);
+  assert.ok(T.state.settings.workRepeatable && T.state.settings.acquireRepeatable);
+  assert.match(await T.cmd('places'), /Ghost town[\s\S]*22: quest location 22 \(2800,1000\)/);
+  assert.match(await T.cmd('place Ghost town = 22'), /Ghost town is now minimap spot 22/);
+  assert.equal(T.state.places['ghost town'].x, 2800);
+  assert.match(await T.cmd('skip ghost'), /Left out: The town drenched in fog/);
+  assert.ok(T.state.excludedQuests[95]);
+  assert.match(await T.cmd('reskill lots'), /Use: reskill <dollars>/);
+  assert.match(await T.cmd('fly'), /Unknown command/);
+  assert.match(logText(T), /Command: set duelrisk safe/);
+  assert.doesNotMatch(logText(T), /Command: status/, 'reading commands are not logged');
+});
+
+test('v2.1.4 migration: money limits come down (quest items only bought up to $1,000, $2,500 a day); stale run counters go', async () => {
+  const { T } = boot(null, { running: true, settingsVersion: 19, settings: { marketBuyMax: 30000, marketDayMax: 10000, craftWhenIdle: false }, reqRuns: { '1:5': { p: 0, n: 9, stuckAt: Date.now() } }, unknownTries: { 2104: { n: 12, last: Date.now() } } });
+  const s = T.state.settings;
+  assert.equal(s.marketBuyMax, 1000);
+  assert.equal(s.marketDayMax, 2500);
+  assert.equal(s.craftWhenIdle, true);
+  assert.deepEqual(T.state.reqRuns, {});
+  assert.deepEqual(T.state.unknownTries, {});
+  const low = boot(null, { running: true, settingsVersion: 19, settings: { marketBuyMax: 300, marketDayMax: 1000 } });
+  assert.equal(low.T.state.settings.marketBuyMax, 300, 'lower limits stay');
+});
+
+// ---------------------------------------------------------------- v2.1.5: item ids either way, duel weapon, level profiles
+test('v2.1.5 the same item reported as a short or a long id: worn is worn (no false "would not go on", quest clothes stay on)', async () => {
+  const { g, T } = boot((g) => {
+    g.itemDefs[9000] = { item_id: 9000, name: 'Lamb bell', type: 'neck' };
+    g.quests = [{ id: 5, title: 'Ring the bell', accepted: true, requirements: [req('Equip Lamb bell 1/1', 'wear_changed', 9000, 1, true)] }];
+  });
+  await T._.loadQuests(true);
+  g.worn.neck = 9; // the game reports the short id
+  assert.ok(T._.sameItem(9, 9000) && T._.sameItem(2105000, 2105) && !T._.sameItem(9, 10));
+  assert.equal(T._.slotFree('neck'), false, 'the quest\'s Lamb bell stays on, whichever id the game reports');
+});
+
+test('v2.1.5 level profiles: a new install picks by level; auto moves to 40+ at level 40; older installs keep their settings', async () => {
+  const a = boot((g) => (g.Character.level = 23));
+  Object.assign(a.T.state, { fresh: true, profile: '' });
+  a.T._.profileTick();
+  assert.equal(a.T.state.profile, 'starter');
+  assert.equal(a.T.state.settings.duelPlayers, false);
+  assert.equal(a.T.state.settings.craftWhenIdle, false, 'under 40: the XP grind first when quests wait');
+  assert.match(logText(a.T), /Profile "under level 40" \(new install, level 23\)/);
+  a.g.Character.level = 40;
+  a.T._.profileTick();
+  assert.equal(a.T.state.profile, 'veteran');
+  assert.equal(a.T.state.settings.craftWhenIdle, true);
+  assert.equal(a.T.state.settings.duelPlayers, true);
+  assert.match(logText(a.T), /Profile "level 40 and up" \(you reached level 40\)/);
+  // picked by hand: no automatic move
+  const b = boot((g) => (g.Character.level = 41));
+  Object.assign(b.T.state, { fresh: true, profile: '' });
+  b.T.state.settings.levelProfile = 'starter';
+  b.T._.profileTick();
+  assert.equal(b.T.state.profile, 'starter', 'your pick wins over the level');
+  // saved before profiles: nothing changes
+  const c = boot(null, { running: true, settingsVersion: 20, settings: { duelPlayers: true, craftWhenIdle: false } });
+  c.T._.profileTick();
+  assert.equal(c.T.state.profile, 'kept');
+  assert.equal(c.T.state.settings.craftWhenIdle, false);
+});

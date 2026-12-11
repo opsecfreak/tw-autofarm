@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         TW AutoFarm - quest items, XP grind, task chain
 // @namespace    twaf.local
-// @version      1.9.6
+// @version      2.1.5
+// @homepage     https://github.com/opsecfreak/tw-autofarm
+// @supportURL   https://github.com/opsecfreak/tw-autofarm/issues
 // @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
 // @downloadURL  https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
 // @description  Reads your open quests, farms the items they need at the right jobs, crafts for your profession, grinds XP when nothing is needed, sleeps when out of energy or hurt, and keeps a report of everything it did while you were away.
@@ -29,7 +31,7 @@
   'use strict';
   const TEST = !!window.__TWAF_TEST__;
   if (window.TWAF && window.TWAF.version && !TEST) return; // already running in this page
-  const VERSION = '1.9.6';
+  const VERSION = '2.1.5';
 
   // ---------------------------------------------------------------- constants & defaults
   const DUR_KEYS = ['short', 'middle', 'long']; // 15 s, 10 min, 1 h
@@ -47,7 +49,7 @@
     ],
   };
   const PROFESSION = { 1: 'Field cook', 2: 'Tonic peddler', 3: 'Blacksmith', 4: 'Master saddler' };
-  // A starter stock list: matched to item names once the job list is loaded.
+  // Your stock list to start with (you asked for these): matched to item names once the job list is loaded.
   const STOCK_SEED = ['corn', 'granite', 'brick', 'berries', 'sugar', 'flour', 'jug', 'wood'];
 
   const DEFAULT_SETTINGS = {
@@ -57,7 +59,12 @@
     acceptFollowUps: true, // after turning a quest in, accept the new quests that giver (or saloon employer) offers
     pickFirstReward: true, // quests with a reward choice: take the first option instead of leaving them for you
     acquireQuests: true, // in a town: pick up new quests from the saloon (hourly, while the quest log has room)
-    acquireRepeatable: true, // ...including "Repeatable quests"
+    acquireRepeatable: false, // ...including "Repeatable quests" (v2.1.3: off, you asked)
+    workRepeatable: false, // v2.1.3: work on accepted "Repeatable quests" (off: energy goes to the other quests; finished ones are still turned in)
+    blockedQuestValue: 0.15, // v2.1.3: a quest that can't be finished now (an item no job drops and no market sells within your limit, a fort battle, a place nobody knows) counts this much
+    dropCheckMs: 2500, // v2.1.3: after queueing a task, wait this long and check the game kept it (it can drop a task a moment later)
+    craftWhenIdle: true, // v2.1.4: quests all waiting: farm materials for the recipes that still raise your profession skill (crafted as they come) before the plain XP grind
+    levelProfile: 'auto', // v2.1.5: 'auto' (a new install picks by level, and moves to 40+ at level 40), 'starter' (under level 40), 'veteran' (level 40 and up)
     nearWalkMin: 5, // quest stops within this walk (min) go before far trips
     questArea: true, // v1.9.2: at a quest giver, stay in that area until its quest work is done (turn in, take the new quests there), then move on to farther ones
     questAreaMin: 30, // ...the area: stops within this walk (min) of that giver
@@ -108,7 +115,7 @@
     addTimeoutSec: 12,
     dryRun: false,
     levelGoal: 30, // the report shows how far it is to this level
-    autoCraft: false, // craft learned recipes that still raise your profession skill (never with items a quest needs)
+    autoCraft: true, // craft learned recipes that still raise your profession skill (never with items a quest needs; v2.0.5: on)
     craftBatch: 5, // gather materials for this many crafts of each recipe you are levelling
     farmMaterials: false, // during the XP grind, farm crafting materials and your stock list (Items tab) too
     craftSharePct: 0, // ...and while quests have work: up to this % of the queue for crafting materials (nearest first)
@@ -123,8 +130,8 @@
     gearNormal: 'saved', // clothes when not dressed for a job: 'saved' (what you saved), 'duel' or 'adventure' set
     duelSkills: 'auto', // duel set weights ('auto' = by your duel style: melee or shooter)
     adventureSkills: 'health:1, dodge:1, tough:1, reflex:1, aim:1, shot:1, hide:0.5, leadership:0.5', // adventure set weights
-    duelNpc: false, // fight saloon NPC duels for XP while standing in a town (experimental, off)
-    duelNpcPerDay: 5, // ...at most this many a day
+    duelNpc: true, // fight saloon NPC duels for XP while standing in a town (v2.0.9: on by default)
+    duelNpcPerDay: 10, // ...at most this many a day (v2.0.9: 10)
     duelMinHpPct: 80, // ...only with at least this much HP
     duelLevelOver: 0, // ...against NPCs at most this many levels above you
     travelGear: true, // with auto-equip: your fastest horse for walks (trips, quest givers, banks)
@@ -135,10 +142,19 @@
     workOnTheWay: true, // long walks (a quest giver far away): queue useful jobs that lie on the way first
     wayWorkMin: 30, // ...up to this many minutes of jobs per trip
     autoSkills: true, // spend new skill points: construction, but a few go where they open a job a quest needs
-    skillFocus: 'balanced', // free points: 'balanced' (v1.9.3: duel skills, the skills of your best XP jobs and health, in shares), 'auto' (duel skills while duels are on, else XP jobs), 'duel', 'xp', 'build' (construction)
+    skillFocus: 'balanced', // free points: 'balanced' (v1.9.3: duel skills, the skills of your best XP jobs and health, in shares), 'jobs' (v2.0.6: jobs & quests first), 'auto' (duel skills while duels are on, else XP jobs), 'duel', 'xp', 'build' (construction)
     skillTarget: 'build', // skill that gets the free skill points
     attrTarget: 'strength', // attribute that gets the free attribute points (strength raises construction)
     skillUnlockMax: 10, // at most this many skill points to open a job a quest or crafting is blocked on
+    noDuels: false, // v1.9.7: this character never duels (always so on the helper character)
+    shamanAuto: true, // v1.9.7: plan skill shifts at the shaman by itself: points out of skills nothing uses, into skills that help duels and jobs
+    shamanRun: 'auto', // 'auto': makes the shaman call itself once it knows the game's request; 'semi': opens the shaman and says what to click
+    shamanMaxPoints: 5, // points moved per shift (the shaman's price rises per point and drops again over the days)
+    shamanMaxCost: 1500, // dollars per shift at most
+    shamanEveryH: 24, // hours between shifts
+    shamanMinGap: 3, // shift only when at least this many points sit in skills nothing uses
+    sellSpareGear: 'market', // v1.9.7: spare clothes and weapons (extra copies, older pieces no set uses): 'market' (listed for everyone, else the shop), 'shop', 'off'
+    spareHoldDays: 1, // a spare piece is kept this many days before it is sold (at least 3 on the helper character: the main character may order it)
     buildSkills: 'build:3, repair:1, leadership:1', // construction clothes: skill weights
     useItems: true, // use items that give XP or money; energy / health items when you run out
     marketBuyQuest: true, // home town: buy quest items no job gives (shops, market, or a "wanted" order)
@@ -149,7 +165,7 @@
     marketSell: true, // surplus products: sell into buy orders that pay more, or list them under the shop price
     marketMinProfit: 10, // ...only when that makes at least this much more than the general store ($)
     marketFlip: true, // buy market offers priced under what the general store pays, and sell them there
-    duelPlayers: false, // duel players nearby when the odds look good (off until you turn it on)
+    duelPlayers: true, // duel players nearby when the odds look good (v2.0.9: on by default)
     duelPlayersPerDay: 3, // ...at most this many a day
     duelLevelMargin: 3, // ...only opponents whose duel level is at least this much under yours
     duelMaxWalkMin: 10, // ...within this walk (min)
@@ -162,23 +178,45 @@
     farmMaxWalkMin: 30, // ...longest walk to a job (min)
     farmTurnIns: true, // ...still turn in finished quests (they give XP) when the giver is within 30 min
     helperAsk: false, // ask your helper character for items: buy orders at your home market that it fills
-    helperName: '', // ...its character name (only for the log; it fills your orders by your player id)
+    helperName: '', // ...its name (only for the log; it fills your orders by your player id)
     helperQuests: true, // ...ask for quest items that take a lot of energy to farm, or that no job gives
     helperAskEnergy: 30, // ...from this much farming energy on
     helperDayMax: 500, // ...at most this much $ a day in those orders (the helper sends the money back)
+    helperSaveMax: 0, // v2.0.1: cash kept out of the bank to save up for orders to the helper (0 = none: orders go up from the cash you carry at a bank stop, cheapest first). Carried cash blocks player duels and a lost duel can take it.
     helperDays: 3, // ...how long an order stays up
     meetHourUtc: -1, // daily meeting with the helper character in the home town, at this hour UTC (-1 = off)
     meetWaitMin: 30, // ...how long both wait in town
     duelRisk: 'balanced', // Level up tab: duel risk vs reward ('off', 'safe', 'balanced', 'bold'); duels still need duelPlayers / duelNpc
     duelBuffs: 'close', // duel buff items: 'never', 'close' (only when a buff makes a close duel a good one), 'always'
-    energyFirst: false, // out of energy: an energy item before sleeping (Level up mode turns it on)
+    energyFirst: true, // out of energy: an energy item before sleeping (v2.1.0: on; crafted food counts)
     duelHuntPct: 70, // Duels tab, Hunt: the least win chance (%)
-    duelHuntWalkMin: 3, // Hunt: only opponents within this walk (min)
+    duelHuntWalkMin: 15, // Hunt: only opponents within this walk (min; v2.0.5: 15, was 3)
+    bountyHunt: true, // v1.9.8: bounty hunting: duel players on the Sheriff's wanted list (needs player duels on)
+    bountyMin: 100, // ...only bounties of at least this many $
+    bountyWalkMin: 30, // ...within this walk (min)
+    bountyMinPct: 70, // ...and this win chance (%)
+    bountyPerDay: 4, // ...at most this many bounty duels a day (on top of the player duels a day)
     duelStyle: 'auto', // duel set and duel skill points: 'auto' (by your skills), 'melee', 'shooter'
     duelSafeCash: 1000, // duel safety: walk home to bank once you carry this much (home within 30 min; 0 = off)
     farNight: true, // far trips (the sword master, the Master Field Cook) also at night, not only in away mode
     farNightFrom: 23, // ...from this hour
     farNightTo: 7, // ...to this hour
+    farTrips: 'always', // v2.0.0: far trips (sword master, Master Field Cook): 'always' (once the quest work nearby is done) or 'away' (only away / at night)
+    questFights: true, // v2.0.0: quest steps "Defeat X" / "Lose against X": fight X from the saloon's duel list (never on a character that doesn't duel)
+    duelHuntMaxCash: 500, // v2.0.5: Hunt: player duels with up to this much cash on you (the other risk levels keep duelMaxCash)
+    duelHuntHpPct: 60, // v2.0.5: Hunt: player duels from this much HP (%)
+    wakeGrindPct: 30, // v2.0.5: asleep with no quest work waiting: up for the XP grind at this much energy (%) (0 = the full wake levels)
+    duelSession: true, // v2.0.9: duels as their own task: no new tasks until the queue is empty, the duel set on, then the duels (the game refuses clothes changes while a duel is queued, or ones that leave a queued job under 0 labor points)
+    duelNpcMin: 5, // v2.0.9: the first this many saloon NPC duels a day only need the win chance (not the XP-per-energy comparison or the duel energy share)
+    duelGapMin: 60, // v2.0.9: at least this many minutes between duel sessions
+    duelDrainMin: 120, // v2.0.9: a duel session waits at most this long for the queue to empty, then it is skipped for an hour
+    questLookAhead: true, // v2.0.8: known quest chains (tw-db.info): items the next steps at a far place want are gathered before the trip
+    shamanDrainH: 3, // v2.0.5: a due skill shift lets the queue run empty (no new tasks; nothing queued is touched) for at most this many hours
+    reskillBuild: 'auto', // v2.0.6: the one-time reskill's build: 'balanced', 'jobs' (jobs & quests first), 'auto' (v2.1.0: jobs on both characters)
+    reskillPerDay: 0, // points the one-time reskill moves a day; 0 = all at once in one visit (v2.1.0: you want one big one; the price is checked point by point, never past your limit)
+    reskillMaxCost: 0, // dollars the whole one-time reskill may cost at most: you set it, nothing starts while it is 0
+    duelEnergyPct: 33, // v2.0.7: duels (players, bounties, saloon NPCs) may use at most this % of the energy spent today; jobs and quests get the rest (0 = no limit)
+    shiftKeepWorked: true, // v2.0.7: the shaman (shifts, the reskill) never lowers a skill the jobs you work most use (their danger would rise)
   };
 
   // ---------------------------------------------------------------- small helpers
@@ -188,6 +226,17 @@
   const baseId = (id) => {
     id = Number(id) || 0;
     return id >= 100000 ? Math.floor(id / 1000) : id;
+  };
+  // v2.1.5: the same item, whichever way the game reports it: worn items sometimes come as the short id (9) and bag /
+  // set items as the long one (9000), or the other way round. Every "is it on?" check uses this (before, a piece that
+  // was on could look off: 6 s waits, "would not go on", and a quest item taken off by the duel set).
+  const sameItem = (a, b) => {
+    a = Number(a) || 0;
+    b = Number(b) || 0;
+    if (!a || !b) return false;
+    if (a === b || baseId(a) === baseId(b)) return true;
+    const lo = Math.min(a, b);
+    return Math.max(a, b) === lo * 1000;
   };
   const fullId = (id) => {
     id = Number(id) || 0;
@@ -467,6 +516,17 @@
   // Task objects in TaskQueue.queue (shapes seen in TW Essentials / TW-Calc code).
   const tType = (t) => String((t && (t.type || (t.data && t.data.type))) || '');
   const isSleepTask = (t) => /sleep/.test(tType(t));
+  // v2.0.5: a walk task, whatever its shape (type 'walk', or a walk's own target type such as 'town' / 'questgiver').
+  const isWalkTask = (t) => {
+    if (!t) return false;
+    if (tType(t) === 'walk' || (t.post && t.post.taskType === 'walk')) return true;
+    try {
+      if (typeof TaskWalk === 'function' && t instanceof TaskWalk) return true;
+    } catch (e) {
+      /* not a constructor */
+    }
+    return /^(town|questgiver|fort)$/.test(String((t.data && t.data.type) || t.type || ''));
+  };
   const tJobId = (t) => {
     const d = (t && t.data) || {};
     return Number((d.job && d.job.id) || d.job_id || d.jobId || (t && t.jobId) || 0);
@@ -476,6 +536,12 @@
     const d = (t && t.data) || {};
     return Number((t && (t.queueId || t.queue_id)) || d.queue_id || d.queueId || 0);
   };
+  // v2.0.0: the same place, give or take a few pixels (a walk to a quest location ends next to its map icon, not on it).
+  function nearPos(a, b, px) {
+    if (!a || !b) return false;
+    const d = Math.hypot(Number(a.x) - Number(b.x), Number(a.y) - Number(b.y));
+    return isFinite(d) && d <= (px || 60);
+  }
   function tPos(t) {
     if (!t) return null;
     const d = t.data || {};
@@ -563,6 +629,8 @@
     buildEnergy: {}, // construction length (s) -> energy it cost (measured when queued)
     buildFailAt: 0,
     settings: Object.assign({}, DEFAULT_SETTINGS),
+    fresh: true, // v2.1.5: a new install (no saved state yet): the level profile is applied once
+    profile: '', // v2.1.5: 'starter' / 'veteran' once applied, 'kept' for installs from before profiles
     ui: { open: true, tab: 'status', x: null, y: null, bx: null, by: null },
     log: [],
   };
@@ -574,6 +642,9 @@
       if (!raw) return;
       const saved = JSON.parse(raw);
       Object.assign(state, saved);
+      // v2.1.5: saved before level profiles existed: your settings stay as they are.
+      if (!('fresh' in saved)) state.fresh = false;
+      if (!state.profile && !state.fresh) state.profile = 'kept';
       state.settings = Object.assign({}, DEFAULT_SETTINGS, saved.settings || {});
       // v0.3: auto-wake from your own sleeps became the default; switch it on once for settings saved before.
       const sv = Number(saved.settingsVersion) || 0;
@@ -623,7 +694,7 @@
         state.settings.awayBank = false;
         state.settings.autoSell = true;
       }
-      // v1.4: quests only on the main character: no crafting, no material farming, every quest picked up,
+      // v1.4: you asked for quests only on the main character: no crafting, no material farming, every quest picked up,
       // accepted and turned in by itself (repeatable ones too). The XP grind stays as the backup.
       if (sv < 11) {
         Object.assign(state.settings, { autoCraft: false, farmMaterials: false, craftSharePct: 0, learnRecipes: false });
@@ -650,7 +721,40 @@
         state.settings.autoEquip = true;
         if (state.levelUp && state.levelUp.prev) state.levelUp.prev.autoEquip = true; // stopping level up mode keeps it on
       }
-      state.settingsVersion = 15;
+      // v2.0.5: you said crafting helps a lot (Field cook food refills energy and HP): crafting, learning recipes and
+      // gathering materials back on. Hunt duels reach farther than 3 min.
+      if (sv < 16) {
+        Object.assign(state.settings, { autoCraft: true, learnRecipes: true, farmMaterials: true });
+        if (!(Number(state.settings.craftSharePct) > 0)) state.settings.craftSharePct = 15;
+        if (!(Number(state.settings.duelHuntWalkMin) > 3)) state.settings.duelHuntWalkMin = 15;
+      }
+      // v2.0.9: you asked for duels on by default: balanced, 3 player duels a day, bounties, 5-10 saloon NPC duels a
+      // day, each as its own task (queue empty, the duel set on, then the duel).
+      if (sv < 17) {
+        Object.assign(state.settings, { duelPlayers: true, duelNpc: true, bountyHunt: true, duelSession: true });
+        if (!state.settings.duelRisk || state.settings.duelRisk === 'off') state.settings.duelRisk = 'balanced';
+        if (state.settings.duelRisk === 'balanced') Object.assign(state.settings, { duelPlayersPerDay: 3, duelNpcPerDay: 10, duelLevelMargin: 0, gearNormal: state.settings.gearNormal === 'saved' ? 'duel' : state.settings.gearNormal });
+      }
+      // v2.1.0: one big reskill instead of a day's points at a time (you); energy items before sleeping.
+      if (sv < 18) {
+        if (Number(state.settings.reskillPerDay) === 10 || Number(state.settings.reskillPerDay) === 41) state.settings.reskillPerDay = 0;
+        state.settings.energyFirst = true;
+      }
+      // v2.1.3: you said "turn repeatable quests off for now and focus on all the other quests".
+      if (sv < 19) Object.assign(state.settings, { acquireRepeatable: false, workRepeatable: false });
+      // v2.1.4: you: "it shouldn't rely on purchasing items" and "work on crafting once all quests are done". Buying
+      // quest items (only ones no job gives) at most $1,000 each and $2,500 a day; crafting before the XP grind. And the
+      // run counters 2.1.1 filled with jobs the game had dropped ("still not done after 4 runs", "tried 12 times") go.
+      if (sv < 20) {
+        const st = state.settings;
+        if (!(Number(st.marketBuyMax) <= 1000)) st.marketBuyMax = 1000;
+        if (!(Number(st.marketDayMax) <= 2500)) st.marketDayMax = 2500;
+        st.craftWhenIdle = true;
+        st.xpBackup = true;
+        state.reqRuns = {};
+        state.unknownTries = {};
+      }
+      state.settingsVersion = 20;
       state.ui = Object.assign({}, { open: true, tab: 'status' }, saved.ui || {});
       if (!Array.isArray(state.chain)) state.chain = [];
       if (!Array.isArray(state.log)) state.log = [];
@@ -685,10 +789,21 @@
     if (UI.ready) UI.renderLog();
   }
   // Logs a message only when the text for that key changes (keeps the log readable on every tick).
+  // v2.1.3: the planner's "can't do this" lines (no job drops X, do this one yourself, ...) came back after every page
+  // reload (the bot reloads often): now each is said once every 6 hours, across reloads.
+  const ONCE_KEEP = /^(nosrc|manual|resolvewhere|nojob|sibling|walklater|autojobs|fight|giveup|reqstuck|blockedq|nowhere)/;
   function logOnce(key, msg, level) {
     if (C.quiet) return;
     if (onceMap[key] === msg) return;
     onceMap[key] = msg;
+    if (ONCE_KEEP.test(key)) {
+      if (!state.onceLog || typeof state.onceLog !== 'object') state.onceLog = {};
+      const o = state.onceLog[key];
+      if (o && o.m === msg && now() - o.at < 6 * 3600000) return;
+      state.onceLog[key] = { m: msg, at: now() };
+      const ks = Object.keys(state.onceLog);
+      if (ks.length > 300) ks.sort((a, b) => state.onceLog[a].at - state.onceLog[b].at).slice(0, ks.length - 300).forEach((k) => delete state.onceLog[k]);
+    }
     log(msg, level);
   }
 
@@ -752,9 +867,13 @@
     const ec = q.employer_coords;
     const pt = Array.isArray(ec) ? (Array.isArray(ec[0]) ? ec[0] : ec) : null;
     const at = pt ? { x: Number(pt[0]), y: Number(pt[1]) } : ec && typeof ec === 'object' ? { x: Number(ec.x), y: Number(ec.y) } : null;
+    const title = strip(q.title);
+    const group = strip(q.groupTitle || q.group_title || q.group || '');
     return {
       id: Number(q.id),
-      title: strip(q.title),
+      title,
+      group,
+      repeatable: /repeatable/i.test(group) || /\(repeatable quests?\)\s*$/i.test(title) || q.repeatable === true, // v2.1.3
       employer: String(q.employer || ''),
       employerName: strip(q.employer_name),
       employerAt: at && at.x && at.y ? at : null, // map quest giver; null for saloon quests
@@ -776,8 +895,15 @@
           } else if (js.type === 'task-finish-job') {
             req.kind = 'job';
             req.jobId = Number(js.id);
+          } else if (/walk/i.test(String(js.type))) {
+            req.walkId = String(js.id); // v2.1.3: where a "Go to X" step points (a giver key or a map location)
           }
         }
+        if (js && (Number(js.x) || (Array.isArray(js.coords) && js.coords.length))) {
+          const c = Array.isArray(js.coords) ? (Array.isArray(js.coords[0]) ? js.coords[0] : js.coords) : [js.x, js.y];
+          if (Number(c[0]) && Number(c[1])) req.walkAt = { x: Number(c[0]), y: Number(c[1]) };
+        }
+        if (/^go to /i.test(info)) req.jsRaw = JSON.stringify(js).slice(0, 200); // for Copy diagnostics
         if (req.kind === 'item' && !req.count) {
           const m = info.match(/(\d+)\s*\/\s*(\d+)/);
           req.count = m ? Number(m[2]) : 1;
@@ -791,12 +917,14 @@
     if (!force && C.quests && now() - C.quests.at < S().questRefreshMin * 60000) return C.quests;
     const r = await ajax('mode', 'building_quest', 'get_open_quests', {});
     if (r.error) throw new Error('quest log: ' + errText(r));
+    const prev = C.quests;
     C.quests = { at: now(), capacity: Number(r.capacity) || 30, list: (r.quests || []).map(parseQuest).filter((q) => q.accepted), raw: r.quests || [] };
     // Remember where quest givers stand, for "Go to <name>" requirements later.
     if (!state.places || typeof state.places !== 'object') state.places = {};
     for (const q of C.quests.list) {
       if (q.employerAt && q.employerName) state.places[q.employerName.toLowerCase()] = { key: q.employer, x: q.employerAt.x, y: q.employerAt.y, name: q.employerName };
     }
+    learnPlaces(prev, C.quests);
     // Items quests have asked for (kept 60 days): quest series ask for the same products again, so selling keeps
     // that many of them for the quests to come.
     if (!state.questItems || typeof state.questItems !== 'object') state.questItems = {};
@@ -925,8 +1053,27 @@
   // plus four 15 s runs showed "11 minutes / 30 minutes").
   function parseStep(info) {
     const secs = (n, u) => Number(n) * (/^h/i.test(u) ? 3600 : /^s/i.test(u) ? 1 : 60);
-    const t = String(info || '').match(/\((?:(\d+)\s*(hours?|hrs?|h|minutes?|mins?|seconds?|secs?)\s*\/\s*)?(\d+)\s*(hours?|hrs?|h|minutes?|mins?|seconds?|secs?)\s*\)/i);
-    if (t) return { kind: 'time', done: t[1] ? secs(t[1], t[2]) : 0, total: secs(t[3], t[4]) };
+    // v2.1.4: "1 hour 4 minutes 45 seconds / 3 hours" (live, "Match promotion"): every number+unit adds up. Before,
+    // only one unit a side was read, so the step looked like "1 run left" and was given up as stuck.
+    const UNIT = /(\d+)\s*(hours?|hrs?|h|minutes?|mins?|seconds?|secs?)\b/gi;
+    const dur = (txt) => {
+      let total = 0;
+      let any = false;
+      for (const m of String(txt).matchAll(UNIT)) {
+        total += secs(m[1], m[2]);
+        any = true;
+      }
+      return any && !/\d/.test(String(txt).replace(UNIT, '')) ? total : null; // a bare number left ("0/4"): a count
+    };
+    const paren = String(info || '').match(/\(([^()]*)\)\s*$/) || String(info || '').match(/\(([^()]*\d[^()]*)\)/);
+    if (paren) {
+      const parts = paren[1].split('/');
+      if (parts.length <= 2) {
+        const total = dur(parts[parts.length - 1]);
+        const done = parts.length === 2 ? dur(parts[0]) : 0;
+        if (total != null && done != null) return { kind: 'time', done, total };
+      }
+    }
     const c = String(info || '').match(/\((\d+)\s*\/\s*(\d+)\)/);
     if (c) return { kind: 'count', done: Number(c[1]), total: Number(c[2]) };
     return { kind: 'count', done: 0, total: 1 };
@@ -992,7 +1139,10 @@
       const i = order.indexOf(id);
       return i < 0 ? 1e6 : i;
     };
+    // v2.1.3: repeatable quests are off unless you switch them on (finished ones are still turned in).
+    const rep = !S().workRepeatable;
     return C.quests.list
+      .filter((quest) => !rep || !quest.repeatable || quest.finishable)
       .map((quest, i) => ({ quest, i }))
       .sort((a, b) => pos(a.quest.id) - pos(b.quest.id) || a.i - b.i)
       .map((x) => x.quest);
@@ -1024,6 +1174,10 @@
         for (const vq of (v && v.quests) || []) addQuest({ id: 'v' + vq.id, title: vq.title + ' (accept at ' + v.name + ')', reqs: (vq.reqs || []).filter((r) => r.kind === 'item') }, quests.length + i, v.key);
       });
     }
+    // v2.0.8: the items the next steps of a chain want at a far place (from tw-db.info), gathered before the trip.
+    lookAheadQuests().forEach((lq, i) => {
+      if (lq.reqs.length) addQuest(lq, quests.length + 50 + i, 'the next step at ' + lq.place);
+    });
     // v1.9.5: a quest item no job gives but one of your recipes makes (Slice of cake): its ingredients are gathered
     // instead (Flour, Sugar, Berries), and maybeCraft makes it. Two levels (tomato sauce <- tomato puree).
     for (let pass = 0; pass < 2; pass++) {
@@ -1177,6 +1331,129 @@
 
   // Everything your quests need next (turn-ins, items, "do job X" requirements) as candidate stops, then one pick:
   // the nearest stop (shortest route, re-planned after every task) or the first quest in your order.
+  // ---- v2.1.3: quests that can't be finished now, and why (you: "factoring in how easy it is to get certain materials
+  // for quests and determining what to do better"). One open step with no way to do it is enough: an item no job you
+  // can do drops, no recipe of yours makes and no shop or market sells within your limit (and the helper character wasn't asked
+  // for), a job you lack the labor points for, a fort battle / the theater / a "do it yourself" step, a place nobody
+  // knows. Their other steps then count blockedQuestValue (0.15), so the energy goes to quests that can be finished
+  // first; they come back by themselves once the way opens (a market offer, labor points, a place learned).
+  // The series a quest belongs to: "Grandma in the North (The Last Frontier)" -> "the last frontier".
+  const seriesOf = (title) => {
+    const m = String(title || '').match(/\(([^()]+)\)\s*$/);
+    return m ? m[1].trim().toLowerCase() : '';
+  };
+  // v2.1.3: an open quest of the same series (not repeatable): an item no job, recipe or market gives usually comes
+  // from it (live: "Letter from Grandma" for "Grandma in the North" comes via Waupee and "The coats", same series).
+  function seriesSource(quest, quests) {
+    const sr = seriesOf(quest && quest.title);
+    if (!sr || /repeatable/.test(sr)) return null;
+    return ((quests || (C.quests && C.quests.list)) || []).find((x) => x.id !== quest.id && seriesOf(x.title) === sr && !state.excludedQuests[x.id] && !x.repeatable) || null;
+  }
+  // v2.1.4: listed on a market or sold in a shop (even over your limit or too far): a market item, not a quest-only one.
+  function onMarketItem(base) {
+    const w = state.wanted && state.wanted[base];
+    return !!(w && (w.market || w.home || w.near || w.shop || Number(w.offers) > 0));
+  }
+  function questBlockMap(quests, needs, known) {
+    const out = new Map();
+    out.feeds = new Set(); // quests whose turn-in another quest waits for (they go first)
+    const via = new Map(); // quest id -> the same-series quest its missing item comes from
+    if (!C.jobs) return out;
+    const s = S();
+    const tries = state.unknownTries || {};
+    const itemWay = (base, e) => {
+      if (e && e.left <= 1e-9) return true; // in the bag or on its way (queued runs)
+      if ((known || []).some((c) => c.covers.some((x) => x.base === base))) return true; // a job you can do drops it
+      if (jobSources(base).length || questRecipeFor(base)) return true;
+      const w = state.wanted && state.wanted[base];
+      if (w && wantedPlan(w).home) return true; // bought at home (shop or market) within your limit
+      const hp = state.helperPosted && state.helperPosted[base];
+      if (hp && now() - (Number(hp.at) || 0) < 3 * 86400000) return true; // asked the helper character
+      const t = tries[base];
+      const triedOut = !!t && t.n >= 12 && now() - t.last < 6 * 3600000;
+      if (!triedOut && (fallbackJobs(base, s.questDuration).length || (e && siblingJobs(e, s.questDuration).length))) return true; // a guess, tried
+      return false;
+    };
+    for (const quest of quests) {
+      if (state.excludedQuests[quest.id] || quest.finishable) continue;
+      let why = '';
+      for (const r of quest.reqs) {
+        if (why) break;
+        if (r.kind === 'item') {
+          const base = baseId(r.itemId);
+          if (G.bagCount(r.itemId) >= (r.count || 1)) continue;
+          if (!itemWay(base, needs.find((x) => x.base === base))) {
+            const src = onMarketItem(base) ? null : seriesSource(quest, quests);
+            if (src) {
+              out.feeds.add(src.id);
+              via.set(quest.id, src);
+              continue;
+            }
+            why = 'no way to get ' + G.itemName(r.itemId) + ' (no job, recipe or affordable offer)';
+          }
+          continue;
+        }
+        if (r.solved) continue;
+        if (r.kind === 'job') {
+          const j = C.jobs.byId[r.jobId];
+          // v2.1.4: an item in the bag that adds enough labor points for it ("+50 labor points towards ...") opens it:
+          // not blocked (maybeJobBoost uses the item).
+          if (!j || (!j.doable && !boostFor(j, Math.max(1, 1 - (Number(j.lp) || 0))))) why = 'not enough labor points for ' + (j ? j.name : 'its job');
+          continue;
+        }
+        if (r.kind === 'wear') {
+          if (G.bagItem(r.itemId) || jobSources(baseId(r.itemId)).length) continue;
+          const w = state.wanted && state.wanted[baseId(r.itemId)];
+          if (w && !wantedPlan(w).home) why = 'no affordable ' + G.itemName(r.itemId) + ' to wear';
+          continue;
+        }
+        const info = r.info || '';
+        const go = goName(info);
+        if (go) {
+          if (!(findPlace(go, r) || (r.js === 'task-finish-walk' && quest.employerAt))) why = 'nobody knows where ' + go + ' is (Status tab → Places: pick it once)';
+          continue;
+        }
+        const lvl = info.match(/^Reached level (\d+)/i);
+        if (lvl) {
+          if (Number(lvl[1]) > G.level() + 2) why = 'needs level ' + lvl[1];
+          continue;
+        }
+        if (/^(skill points distributed|window:|jobs? (finished|done|completed))/i.test(info)) continue;
+        if (/^(defeat|lose against)\s/i.test(info)) {
+          if (!questFightsOn()) why = 'a quest fight (quest fights are off)';
+          continue;
+        }
+        if (/duel/i.test(info) && !/player/i.test(info)) {
+          if (noDuels()) why = 'needs duels';
+          continue;
+        }
+        if (/sword master|field ?cook training|master field cook/i.test(info)) continue; // far trips
+        const self = info.match(/^Resolve:\s*(.+)$/i);
+        if (self) {
+          const t = strip(self[1]).toLowerCase();
+          if (t === quest.title.toLowerCase() || C.quests.list.some((x) => x.id !== quest.id && x.title.toLowerCase() === t) || resolveSpot(strip(self[1]))) continue;
+          why = 'needs "' + strip(self[1]) + '" first, given somewhere unknown';
+          continue;
+        }
+        why = 'needs you: ' + info;
+      }
+      if (why) out.set(quest.id, why);
+    }
+    // v2.1.4: two quests pointing at each other (live: Letter -> "The coats", Buffalo skin -> "Grandma"): neither is
+    // the source; both wait.
+    for (const [id, src] of via) {
+      const back = via.get(src.id);
+      if (back && back.id === id && !out.has(id)) {
+        out.set(id, 'no way to get its item (no job, recipe or offer; "' + src.title + '" needs one from this quest too)');
+        out.feeds.delete(id);
+      }
+    }
+    // A quest waiting for a same-series quest that can't be finished either waits too (one level is enough).
+    for (const [id, src] of via) {
+      if (!out.has(id) && out.has(src.id)) out.set(id, 'waits for "' + src.title + '" (same series), which cannot be finished now');
+    }
+    return out;
+  }
   function planQuests(q, from) {
     const res = { plan: null, pending: false, farmable: false };
     if (!C.quests || !C.jobs) return res;
@@ -1194,6 +1471,9 @@
     // What a stop is worth (the internal priority): for every quest it moves forward, more the closer that quest
     // is to done (share of its steps already done) and 3× when it brings the quest's last missing steps.
     // "Turkey 0/1" in a quest whose other steps are done is worth a lot; one item of a fresh quest little.
+    // v2.1.3: quests that can't be finished now count blockedQuestValue (set once the item list is known, below).
+    let blocked = new Map();
+    const bv = Math.max(0, Math.min(1, Number(s.blockedQuestValue) >= 0 ? Number(s.blockedQuestValue) : 0.15));
     const questValue = (keys) => {
       let v = 0;
       for (const quest of quests) {
@@ -1203,11 +1483,24 @@
         if (!c) continue;
         const total = Math.max(m.length, quest.reqs.length || 1);
         const p = (total - m.length) / total;
-        v += (1 + 2 * p) * (c / m.length) * (c === m.length ? 3 : 1);
+        v += (1 + 2 * p) * (c / m.length) * (c === m.length ? 3 : 1) * (blocked.has(quest.id) ? bv : 1) * (blocked.feeds && blocked.feeds.has(quest.id) ? 1.5 : 1);
       }
       return v;
     };
-    const mark = (keys) => ({ closes: closesQuest(keys), keys, value: questValue(keys) });
+    // v2.1.4: does a stop help at least one quest that can be finished?
+    // (Stops for a quest to accept in person, a look-ahead step or a crafted quest item help no quest in the log yet:
+    // those stay.)
+    const aliveFor = (keys) => {
+      let helps = false;
+      for (const quest of quests) {
+        const m = missing.get(quest.id);
+        if (!m || !m.some((k) => keys.indexOf(k) >= 0)) continue;
+        helps = true;
+        if (!blocked.has(quest.id)) return true;
+      }
+      return !helps;
+    };
+    const mark = (keys) => ({ closes: closesQuest(keys), keys, value: questValue(keys), alive: aliveFor(keys) });
 
     // 1. Turn in finished quests: map givers by walking to them, saloon quests in a town (home first).
     quests.forEach((quest, rank) => {
@@ -1269,6 +1562,13 @@
     const needs = itemNeeds(q, quests);
     Object.keys(state.unknownTries).forEach((b) => needs.some((e) => String(e.base) === b) || delete state.unknownTries[b]);
     const known = itemCandidates(needs, mode, forceDur);
+    blocked = questBlockMap(quests, needs, known);
+    res.blocked = blocked;
+    C.lastBlocked = blocked; // the Quests tab shows why
+    if (!C.quiet) for (const [id, why] of blocked) {
+      const quest = quests.find((x) => x.id === id);
+      if (quest) logOnce('blockedq' + id + ':' + why, 'Quest "' + quest.title + '" can\'t be finished now (' + why + '): its other steps wait, the energy goes to quests that can be finished.');
+    }
     const farmable = new Set();
     for (const e of needs) {
       const mine = known.filter((c) => c.covers.indexOf(e) >= 0);
@@ -1286,6 +1586,13 @@
         continue;
       }
       let fb = fallbackJobs(e.base, mode);
+      // v2.1.3: no job lists it, but a quest of the same series is open: it comes from there (that quest goes first),
+      // no guessing at jobs ("Letter from Grandma": Waupee / "The coats", not Serving in the army).
+      const fromQuest = !fb.length && !onMarketItem(e.base) && e.quests.some((x) => !blocked.has(x.id)) ? e.quests.map((x) => seriesSource(x, quests)).find(Boolean) : null;
+      if (fromQuest) {
+        logOnce('nosrc' + e.base, 'No job drops ' + e.name + ' (for ' + e.quests.map((x) => '"' + x.title + '"').join(', ') + '): it most likely comes from "' + fromQuest.title + '" (same series), so that quest goes first.');
+        continue;
+      }
       if (!fb.length) {
         fb = siblingJobs(e, mode);
         if (fb.length) logOnce('sibling' + e.base, 'No drop table lists ' + e.name + ': trying the quest\'s own job ' + fb.map((f) => f.job.name).join(' / ') + ' (quest items often drop only from it), one run at a time.');
@@ -1387,7 +1694,7 @@
         if (r.kind !== 'job') {
           // "Go to <person>": walk there when one of your quests says where that person is.
           const go = r.info.match(/^Go to (.+)$/i);
-          const place = go && typeof TaskWalk !== 'undefined' ? findPlace(go[1]) : null;
+          const place = go && typeof TaskWalk !== 'undefined' ? findPlace(go[1], r) : null;
           // A "be there" step (the game unticks it when you leave, like "Go to Tecumseh"): go once the rest of the
           // quest is done. Before, it walked to Tecumseh and back several times while "Reached level 25" was open.
           if (r.js === 'task-finish-walk' && (place || quest.employerAt) && quest.reqs.some((x) => x !== r && !x.solved)) {
@@ -1399,7 +1706,7 @@
             res.farmable = true;
             if (now() - (state.finishTried['goto' + quest.id] || 0) < 30 * 60000) continue; // went there recently
             const travel = from ? wayTime(from, place) : NaN;
-            cands.push({ kind: 'goto', quest, employer: place.key, placeName: place.name, x: place.x, y: place.y, travel, finishSecs: isFinite(travel) ? travel : 0, rank, ...mark(['o' + r.info]), why: label + ' → walk to ' + place.name + (place.loose ? ' (where ' + place.name + ' is: same name, so the same place I guess)' : '') });
+            cands.push({ kind: 'goto', quest, employer: place.key || walkKey(place.loc || '', place.name), loc: place.loc || '', placeName: place.name, x: place.x, y: place.y, travel, finishSecs: isFinite(travel) ? travel : 0, rank, ...mark(['o' + r.info]), why: label + ' → walk to ' + place.name + (place.loose ? ' (where ' + place.name + ' is: same name, so the same place I guess)' : place.byYou ? ' (the spot you picked)' : place.learned ? ' (learned when you were there)' : '') });
             continue;
           }
           // "Resolve: <this very quest>" or a walk step, with the quest's giver on the map: go there and open it.
@@ -1434,7 +1741,7 @@
           const farHit = /sword master/i.test(r.info) ? 'sword' : /field ?cook training|master field cook/i.test(r.info) ? 'mfc' : '';
           if (farHit) {
             const g = farGoals().find((x) => x.id === farHit);
-            logOnce('manual' + quest.id + ':' + r.info, 'Quest "' + quest.title + '": ' + (farHit === 'sword' ? 'the sword master' : 'the Master Field Cook') + ' is a far trip. It runs when you are away or at night' + (g && g.key ? ' (' + locLabel(g.key) + ')' : ': pick the spot on the Status tab (Far trips)') + '.');
+            logOnce('manual' + quest.id + ':' + r.info, 'Quest "' + quest.title + '": ' + (farHit === 'sword' ? 'the sword master' : 'the Master Field Cook') + ' is a far trip. It runs ' + (farTripsAnyTime() ? 'once the quest work nearby is done' : 'when you are away or at night') + (g && g.key ? ' (' + locLabel(g.key) + ')' : ': pick the spot on the Status tab (Far trips)') + '.');
             continue;
           }
           const other = self && C.quests.list.find((x) => x.id !== quest.id && x.title.toLowerCase() === strip(self[1]).toLowerCase());
@@ -1457,9 +1764,21 @@
               cands.push({ kind: 'goto', quest, employer: spot.key, placeName: spot.name, x: spot.x, y: spot.y, travel, finishSecs: isFinite(travel) ? travel : 0, rank, ...mark(['o' + r.info]), why: label + ' → walk to ' + spot.name + ' (it gives "' + target + '")' + (isFinite(travel) && travel > 3600 ? ', ' + fmtDur(Math.round(travel)) + ' away' : '') });
               continue;
             }
-            const asked = Object.keys(state.locInfo || {}).length;
-            const all = Object.keys((C.map && C.map.questLocs) || {}).length;
+            const qlNow = (C.map && C.map.questLocs) || {};
+            const all = Object.keys(qlNow).length;
+            const asked = Object.keys(state.locInfo || {}).filter((k) => !all || k in qlNow).length; // v2.1.3: was "18 of 15"
             logOnce('resolvewhere' + quest.id + ':' + asked, 'Quest "' + quest.title + '" needs "' + target + '" done first, and none of the ' + asked + (all ? ' of ' + all : '') + ' quest locations I asked offers it yet' + (S().pickupQuests ? ' (asked again every 6 hours)' : ' (switch on "Pick up map quests")') + '. If you know where it is: Quests tab → Plan a trip there.', 'warn');
+            continue;
+          }
+          // v2.0.0: "Jobs finished: 13/25" counts every job the bot finishes.
+          if (/^jobs? (finished|done|completed)\b/i.test(r.info)) {
+            logOnce('autojobs' + quest.id, 'Quest "' + quest.title + '": "' + r.info.replace(/:.*$/, '') + '" counts every job the bot finishes: nothing to do by hand.');
+            continue;
+          }
+          // v2.0.0: "Defeat Henchman" / "Lose against Billy the blind eagle": the bot fights them (saloon duel list).
+          const fight = r.info.match(/^(defeat|lose against)\s+(.+?)\.?$/i);
+          if (fight && questFightsOn()) {
+            logOnce('fight' + quest.id + ':' + fight[2], 'Quest "' + quest.title + '": ' + r.info + ': the bot fights ' + strip(fight[2]) + ' from the saloon\'s duel list (HP ' + Math.max(50, Number(s.duelMinHpPct) || 80) + '%+).');
             continue;
           }
           logOnce('manual' + quest.id + ':' + r.info, 'Do this one yourself: ' + label + (go ? ' (none of your quests says where that is)' : ''), 'warn');
@@ -1515,6 +1834,16 @@
       }
     });
 
+    // v2.1.4: stops that only help quests which can't be finished now make way: crafting materials, then the XP grind
+    // run instead (you: "work on crafting etc once all quests are done").
+    if (cands.length && (s.xpBackup || s.craftWhenIdle)) {
+      const live = cands.filter((c) => c.alive !== false);
+      if (live.length < cands.length) {
+        res.blockedOnly = cands.length - live.length;
+        cands.length = 0;
+        live.forEach((c) => cands.push(c));
+      }
+    }
     // 4. Pick the next stop. Default: stops that finish a quest first, least effort first; then the nearest other
     // stop. Effort = walk + run time + the time it takes to sleep back the energy those runs cost (hotel sleep
     // gives back ~10 % of your max energy an hour), so drop chances and energy count, not just distance.
@@ -1621,15 +1950,101 @@
     };
     for (const k of Object.keys(state.locInfo || {})) {
       const li = state.locInfo[k];
-      if (li && li.x && li.y && (li.quests || []).some(hit)) return { key: k, x: li.x, y: li.y, name: li.name || locLabel(k) };
+      if (li && li.x && li.y && (li.quests || []).some(hit)) return { key: li.ekey || k, x: li.x, y: li.y, name: li.name || locLabel(k) };
     }
     for (const v of Object.values(state.visits || {})) {
       if (v && v.x && v.y && (v.quests || []).some((x) => hit(x.title))) return { key: v.key, x: v.x, y: v.y, name: v.name };
     }
     return null;
   }
-  // A person named in "Go to <name>": a quest giver seen in your quests.
-  function findPlace(name) {
+  // ---- v2.1.3: places "Go to X" steps ask for (Waupee's Indian village, Ghost town, Junction). Known from: the step's
+  // own link (the game's jsInfo: a giver key, a map location number or coordinates), the moment such a step ticks
+  // (you or the bot walked there: where you stand is the place, remembered for good), or your pick on the Status tab
+  // (a minimap quest location: press Map to see which one it is).
+  const goName = (info) => {
+    const m = String(info || '').match(/^Go to (.+?)\s*$/i);
+    return m ? strip(m[1]) : '';
+  };
+  // The minimap quest location at (or next to) a point: its number, or ''.
+  function locAt(p) {
+    const ql = (C.map && C.map.questLocs) || {};
+    for (const k of Object.keys(ql)) {
+      const pt = Array.isArray(ql[k]) && Array.isArray(ql[k][0]) ? ql[k][0] : null;
+      if (pt && nearPos({ x: Number(pt[0]), y: Number(pt[1]) }, p)) return k;
+    }
+    return '';
+  }
+  function learnPlaces(prev, cur) {
+    if (!prev || !cur || !Array.isArray(prev.list)) return;
+    const p = G.position();
+    if (!p) return;
+    for (const q of cur.list) {
+      const old = prev.list.find((x) => x.id === q.id);
+      if (!old) continue;
+      for (const r of q.reqs) {
+        const name = goName(r.info);
+        if (!name || !r.solved) continue;
+        const o = old.reqs.find((x) => x.info === r.info);
+        if (!o || o.solved) continue;
+        const key = name.toLowerCase();
+        const had = state.places[key];
+        if (had && had.byYou && had.x === p.x && had.y === p.y) continue;
+        const loc = locAt(p);
+        state.places[key] = { key: r.walkId || placeGiver(name) || (had && had.key) || (loc ? walkKey(loc, name) : ''), loc, x: p.x, y: p.y, name, learned: now() };
+        log('Learned where ' + name + ' is (' + p.x + ',' + p.y + '): "' + r.info + '" ticked here. From now on the bot walks there by itself.', 'good');
+      }
+    }
+  }
+  // The step's own link: coordinates, a giver of one of your quests, a place seen before, or a minimap location number.
+  function placeFromStep(name, req) {
+    if (!req) return null;
+    if (req.walkAt) return { key: req.walkId || placeGiver(name) || '', loc: locAt(req.walkAt), x: req.walkAt.x, y: req.walkAt.y, name, fromStep: true };
+    const id = req.walkId;
+    if (!id) return null;
+    const q = C.quests && C.quests.list.find((x) => x.employer === id && x.employerAt);
+    if (q) return { key: id, x: q.employerAt.x, y: q.employerAt.y, name };
+    const pl = Object.values(state.places || {}).find((x) => x && x.key === id && x.x && x.y);
+    if (pl) return Object.assign({}, pl, { name });
+    const ql = (C.map && C.map.questLocs) || {};
+    const pt = Array.isArray(ql[id]) && Array.isArray(ql[id][0]) ? ql[id][0] : null;
+    if (pt) return { key: walkKey(id, name), loc: id, x: Number(pt[0]), y: Number(pt[1]), name, fromStep: true };
+    return null;
+  }
+  // "Go to X" steps of your open quests whose place isn't known yet: [{name, quests: [titles], js}].
+  function unknownPlaces() {
+    const out = new Map();
+    for (const q of (C.quests && C.quests.list) || []) {
+      if (state.excludedQuests[q.id] || (q.repeatable && !S().workRepeatable)) continue;
+      for (const r of q.reqs) {
+        const name = goName(r.info);
+        if (!name || r.solved || r.js === 'task-finish-walk' && q.employerAt) continue;
+        if (findPlace(name, r)) continue;
+        const e = out.get(name.toLowerCase()) || { name, quests: [], js: r.jsRaw || '' };
+        e.quests.push(q.title);
+        out.set(name.toLowerCase(), e);
+      }
+    }
+    return Array.from(out.values());
+  }
+  // Your pick on the Status tab: this minimap quest location is that place.
+  function setPlace(name, locKey) {
+    const key = String(name || '').trim().toLowerCase();
+    if (!key) return false;
+    if (!state.places || typeof state.places !== 'object') state.places = {};
+    if (!locKey) {
+      delete state.places[key];
+      log('Forgot where ' + name + ' is.');
+      return true;
+    }
+    const ql = (C.map && C.map.questLocs) || {};
+    const pt = Array.isArray(ql[locKey]) && Array.isArray(ql[locKey][0]) ? ql[locKey][0] : null;
+    if (!pt) return false;
+    state.places[key] = { key: walkKey(locKey, name), loc: String(locKey), x: Number(pt[0]), y: Number(pt[1]), name, byYou: now() };
+    log(name + ': set to ' + locLabel(locKey) + ' (' + pt[0] + ',' + pt[1] + '). The bot walks there for the quests that ask for it (after the work nearby).', 'good');
+    return true;
+  }
+  // A person named in "Go to <name>": a quest giver seen in your quests. v2.1.3: req = the step (its own link).
+  function findPlace(name, req) {
     const key = String(name || '').trim().toLowerCase();
     if (!key) return null;
     if (state.places && state.places[key]) return state.places[key];
@@ -1637,12 +2052,18 @@
     if (q) return { key: q.employer, x: q.employerAt.x, y: q.employerAt.y, name: q.employerName };
     const v = Object.values(state.visits || {}).find((x) => x && (x.name.toLowerCase() === key || x.key === key));
     if (v) return { key: v.key, x: v.x, y: v.y, name: v.name };
+    // v2.0.5: a minimap quest location by the name it gave (identifyLocations asks each one): "Go to Old fort".
+    const locs = Object.keys(state.locInfo || {}).map((k) => Object.assign({ key: k }, state.locInfo[k])).filter((li) => li && li.x && li.y && li.name);
+    const li = locs.find((x) => strip(x.name).toLowerCase() === key);
+    if (li) return { key: li.ekey || li.key, loc: li.key, x: li.x, y: li.y, name: strip(li.name) };
+    const st = placeFromStep(name, req);
+    if (st) return st;
     // Loose match on a distinctive word: "Waupee's grandfather" / "Waupee's Indian village" -> the giver Waupee
     // (same village). Words like "Indian", "village" or "grandfather" alone never match.
     const words = (t) => String(t || '').toLowerCase().replace(/'s\b/g, '').split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && PLACE_STOP.indexOf(w) < 0);
     const want = words(key);
     if (!want.length) return null;
-    const known = Object.values(state.places || {}).concat(Object.values(state.visits || {}).filter(Boolean).map((x) => ({ key: x.key, x: x.x, y: x.y, name: x.name })));
+    const known = Object.values(state.places || {}).concat(Object.values(state.visits || {}).filter(Boolean).map((x) => ({ key: x.key, x: x.x, y: x.y, name: x.name })), locs.map((x) => ({ key: x.ekey || x.key, x: x.x, y: x.y, name: strip(x.name) })));
     const hit = known.find((pl) => pl && pl.x && words(pl.name).some((w) => want.indexOf(w) >= 0));
     return hit ? Object.assign({ loose: true }, hit) : null;
   }
@@ -1654,6 +2075,14 @@
     if (S().dryRun) {
       logOnce('dry', '[dry run] would walk: ' + p.why);
       return 'dry';
+    }
+    // v2.1.3: a place on the minimap (Waupee's Indian village and the like): the trip walk, which goes round a walk
+    // the game drops (via the job next to it) and turns in / accepts on arrival.
+    if (p.kind === 'goto' && p.loc && !state.trip) {
+      state.finishTried['goto' + p.quest.id] = now();
+      state.trip = { key: String(p.loc), ekey: String(p.employer || walkKey(p.loc, p.placeName)), x: p.x, y: p.y, name: p.placeName || locLabel(p.loc), when: 'now', bank: false, phase: 'go', walks: 0, at: now(), forQuest: p.quest.id };
+      log('Trip to ' + state.trip.name + ' for quest "' + p.quest.title + '" (' + (isFinite(p.travel) ? fmtDur(Math.round(p.travel)) : 'far') + ' away).', 'good');
+      return true;
     }
     let ok;
     try {
@@ -1710,10 +2139,14 @@
     let failed = 0;
     if (s.acceptFollowUps || s.acquireQuests || g.visit) {
       let r = null;
-      try {
-        r = await ajax('call', 'quest_employer', '', { employer: g.key, x: g.x, y: g.y });
-      } catch (e) {
-        r = null; /* the walk itself may be what counts */
+      if (!(state.badEmployers || {})[g.key]) {
+        try {
+          r = await ajax('call', 'quest_employer', '', { employer: g.key, x: g.x, y: g.y });
+        } catch (e) {
+          r = null; /* the walk itself may be what counts */
+        }
+        // v2.1.2: an id the game doesn't know as a giver is never asked again
+        if (isUnknownEmployer(r)) (state.badEmployers || (state.badEmployers = {}))[g.key] = now();
       }
       let room = C.quests ? (Number(C.quests.capacity) || 30) - C.quests.list.length + changed : 30;
       for (const raw of (r && !r.error && r.employer && r.employer.open) || []) {
@@ -1960,8 +2393,25 @@
     return wayStop(q, from, p) || p;
   }
   // Farm tab: XP or money farming (for a set time, then back to quests). Quests wait, except finished ones nearby.
+  // v2.0.4: the helper character stays on quests when its helper script says so (the owner's word): quest work and
+  // long walks first, the XP grind as the backup while quests wait. Live, its Farm tab was switched to XP farm and
+  // back many times a day (by clicks), so quests and far trips kept stopping.
+  const helperKeepsQuests = () => {
+    try {
+      return isHelperChar() && !!(window.TWH && typeof window.TWH.questsOnly === 'function' && window.TWH.questsOnly());
+    } catch (e) {
+      return false;
+    }
+  };
   function farmMode() {
     const s = S();
+    if (helperKeepsQuests()) {
+      if (s.farmMode !== 'quests') {
+        s.farmMode = 'quests';
+        state.farmUntil = 0;
+      }
+      return 'quests';
+    }
     if (s.farmMode !== 'xp' && s.farmMode !== 'money') return 'quests';
     if (state.farmUntil && now() >= state.farmUntil) {
       s.farmMode = 'quests';
@@ -2012,6 +2462,36 @@
     }
     return res;
   }
+  // ---- v2.1.5: level profiles. One script for everyone, with defaults that fit where you are: under level 40 the
+  // levels come first (XP grind when quests wait, NPC duels only, small buying limits); from 40 on there are more
+  // quests, crafting matters and duels pay (crafting when quests wait, player duels and bounties at "balanced",
+  // a duel energy share, larger limits). A new install picks by level; "auto" moves to 40+ once at level 40.
+  // Settings -> Main switches -> Profile shows and changes it (it only touches the settings listed here).
+  const PROFILES = {
+    starter: { label: 'under level 40', set: { duelRisk: 'safe', duelNpc: true, duelPlayers: false, bountyHunt: false, duelEnergyPct: 25, craftWhenIdle: false, xpBackup: true, marketBuyMax: 300, marketDayMax: 1000, workRepeatable: false, acquireRepeatable: false } },
+    veteran: { label: 'level 40 and up', set: { duelRisk: 'balanced', duelNpc: true, duelPlayers: true, bountyHunt: true, duelEnergyPct: 33, craftWhenIdle: true, xpBackup: true, marketBuyMax: 1000, marketDayMax: 2500, workRepeatable: false, acquireRepeatable: false } },
+  };
+  function applyProfile(kind, why) {
+    const p = PROFILES[kind];
+    if (!p) return false;
+    Object.assign(S(), p.set);
+    state.profile = kind;
+    state.fresh = false;
+    log('Profile "' + p.label + '"' + (why ? ' (' + why + ')' : '') + ': ' + Object.keys(p.set).map((k) => k + ' ' + p.set[k]).join(', ') + '. Change it in Settings → Main switches → Profile.', 'good');
+    save();
+    return true;
+  }
+  function profileTick() {
+    const lv = G.level();
+    if (!lv) return;
+    const want = S().levelProfile;
+    if (state.fresh && !state.profile) {
+      const kind = want === 'starter' || want === 'veteran' ? want : lv >= 40 ? 'veteran' : 'starter';
+      applyProfile(kind, 'new install, level ' + lv);
+      return;
+    }
+    if (want === 'auto' && state.profile === 'starter' && lv >= 40) applyProfile('veteran', 'you reached level 40');
+  }
   function planNextStop(q, from) {
     const fm = farmMode();
     if (fm !== 'quests') return planFarm(q, from, fm);
@@ -2052,6 +2532,12 @@
     // v1.9.5: quests all waiting (far trips, things only you can do) and no XP grind in your chain: the XP grind
     // runs as the backup instead of idling for hours.
     if (S().xpBackup && C.jobs) {
+      // v2.1.4: crafting first: materials for the recipes that still raise your profession skill, then the XP grind.
+      const m = S().craftWhenIdle && S().autoCraft ? planMaterials(q, from, true) : null;
+      if (m) {
+        m.why = 'quests all waiting, crafting: ' + m.why;
+        return m;
+      }
       const p = withBuild(q, from, planXp({ metric: 'xp', duration: S().farmDuration || 'auto' }, q, from));
       if (p && p.kind !== 'idle' && p.kind !== 'skip') {
         if (p.why) p.why = 'backup (nothing in the chain can run): ' + p.why;
@@ -2126,19 +2612,56 @@
 
   // Appends one task to the end of the queue with the game's own TaskQueue.add, waits for it to show up,
   // and records it as the bot's own. This is the only way the bot adds anything to your queue.
-  async function queueTask(task) {
+  async function queueTask(task, jobHint) {
     const before = G.queue().length;
+    // v2.0.3: an empty queue starts the task at once: its clothes first.
+    if (!before) {
+      try {
+        await dressForTask(task, jobHint);
+      } catch (e) {
+        /* clothes are a bonus: the task goes in anyway */
+      }
+    }
     TaskQueue.add(task);
     const ok = await waitFor(() => G.queue().length > before, S().addTimeoutSec * 1000);
     if (!ok) return false;
-    const q = G.queue();
-    const added = q[q.length - 1];
+    let q = G.queue();
+    let added = q[q.length - 1];
+    // v2.1.3: the game can show a task and drop it a moment later (its reply refuses it). Live 2026-12-10: the bot
+    // "queued" the same two jobs every 6 s for a minute and counted them as runs ("still not done after 4 runs",
+    // "tried 12 times"). Now it waits a moment and checks the task is still there before counting it.
+    const waitMs = Math.max(0, Number(S().dropCheckMs) || 0);
+    if (waitMs) {
+      const sig = taskSig(added);
+      const head = q[0];
+      const same = (a, b) => a === b || (!!tQueueId(a) && tQueueId(a) === tQueueId(b));
+      const count = (arr) => arr.filter((t) => t === added || (sig && taskSig(t) === sig)).length;
+      const n1 = count(q);
+      await new Promise((r) => setTimeout(r, waitMs));
+      const q2 = G.queue();
+      const headLeft = q.length > 1 && !q2.some((t) => same(t, head)); // the running task ended meanwhile
+      const err = C.taskErr && now() - C.taskErr.at < waitMs + 8000 ? C.taskErr.msg : '';
+      const gone = !q2.some((t) => same(t, added)) && count(q2) < n1;
+      // Gone while the task ahead of it is still there (it never started), or the game said why.
+      if (gone && (!headLeft || err || (head && sig && taskSig(head) !== sig))) {
+        C.lastDrop = { at: now(), msg: err, len: q2.length };
+        return false;
+      }
+      q = q2.length ? q2 : q;
+      if (q2.some((t) => same(t, added))) added = q2.find((t) => same(t, added));
+    }
     try {
       added.__twaf = true;
     } catch (e) {
       /* frozen object: the id/signature below still identify it */
     }
     state.own.push({ q: tQueueId(added), s: taskSig(added), at: now() });
+    // v2.0.3: the next task's clothes on now, while the running one goes on.
+    try {
+      await dressForQueue(q);
+    } catch (e) {
+      /* next check */
+    }
     // The id may arrive a moment later; fill it in on the next check.
     setTimeout(() => {
       const rec = state.own[state.own.length - 1];
@@ -2172,18 +2695,31 @@
       const danger = await jobDanger(p);
       if (danger != null && danger > S().maxDangerLowHp) {
         state.blacklist[p.jobId] = now() + 20 * 60000;
-        log('Skipping ' + G.jobName(p.jobId) + ' for now: danger ' + danger + '% while HP is low (' + G.health() + '/' + G.maxHealth() + '). Doing safer jobs first.', 'warn');
+        log('Skipping ' + G.jobName(p.jobId) + ' for now: danger ' + Math.round(danger) + '% while HP is low (' + G.health() + '/' + G.maxHealth() + '). Doing safer jobs first.', 'warn');
         return false;
       }
     }
     let ok;
     try {
-      ok = await queueTask(new TaskJob(p.jobId, p.x, p.y, p.duration));
+      ok = await queueTask(new TaskJob(p.jobId, p.x, p.y, p.duration), p.jobId);
     } catch (e) {
       failJob(p.jobId, String(e && e.message));
       return false;
     }
     if (!ok) {
+      // v2.1.3: shown, then dropped by the game a moment later: not a run. The queue limit (it says so), else that
+      // job waits 30 minutes (labor points, energy, a place it won't go): the planner picks something else.
+      const dr = C.lastDrop && now() - C.lastDrop.at < 15000 ? C.lastDrop : null;
+      if (dr) {
+        C.lastDrop = null;
+        if (/queue|slot|full|maximum|too many|limit/i.test(dr.msg) && dr.len >= 1 && dr.len < G.queueLimit()) {
+          learnCap(dr.len);
+          return false;
+        }
+        state.blacklist[p.jobId] = now() + 30 * 60000;
+        logOnce('dropped' + p.jobId + ':' + dr.msg, 'The game dropped ' + G.jobName(p.jobId) + ' right after it was queued' + (dr.msg ? ' (it said: "' + dr.msg + '")' : ' (no reason given)') + ': not counted as a run, and that job waits 30 minutes.', 'warn');
+        return false;
+      }
       if (capRefusal()) return false;
       failJob(p.jobId, 'the game did not add it (energy, labor points, or the queue is full?)');
       return false;
@@ -2231,6 +2767,11 @@
   }
 
   async function goSleep(reason, wakeE, wakeH) {
+    if (now() - (C.sleepFailAt || 0) < 10 * 60000) {
+      state.lastProgress = now();
+      setPlanText(reason + ': the sleep is tried again ' + fmtWhen(C.sleepFailAt + 10 * 60000));
+      return false;
+    }
     if (!S().sleepEnabled) {
       logOnce('sleep', reason + ': sleeping is off, waiting for energy to come back on its own.');
       state.lastProgress = now();
@@ -2269,7 +2810,10 @@
       return false;
     }
     if (!ok) {
-      log('The game did not add the sleep task.', 'error');
+      // v2.0.9: what the game said, and no new try for 10 minutes (live: every 18 s for 8 minutes)
+      const said = C.taskErr && now() - C.taskErr.at < 15000 ? C.taskErr.msg : '';
+      C.sleepFailAt = now();
+      log('The game did not add the sleep task' + (said ? ' ("' + said + '")' : '') + '. Trying again in 10 minutes.', 'error');
       return false;
     }
     state.sleepWake = { e: Number(wakeE) || S().wakeEnergyPct, h: Number(wakeH) || S().wakeHpPct };
@@ -2296,11 +2840,17 @@
     // v1.9.4: and the cash for quest items on the shopping list (bought here, from the cash you carry).
     const forQuests = questCashNeed();
     if (forQuests > 0) logOnce('keepforquests' + forQuests, 'Keeping $' + num(forQuests) + ' cash for quest items on the shopping list (' + Object.values(state.wanted || {}).filter((w) => w && wantedPlan(w).home).map((w) => w.name).join(', ') + ').');
-    const amount = cash - (Number(s.bankKeep) || 0) - forOrders - forQuests;
+    // v2.0.5: and the price of a due skill shift (the shaman is paid from the cash you carry).
+    const forShift = force ? 0 : shiftCashNeed();
+    const amount = cash - (Number(s.bankKeep) || 0) - forOrders - forQuests - forShift;
     // Duel safety: never carry more than duelSafeCash around, whatever "deposit when cash is at least" says.
-    const above = Math.min(Number(s.bankAbove) || 0, Number(s.duelSafeCash) > 0 ? Number(s.duelSafeCash) : Infinity);
+    let above = Math.min(Number(s.bankAbove) || 0, Number(s.duelSafeCash) > 0 ? Number(s.duelSafeCash) : Infinity);
+    // v2.0.5 / v2.1.0: with player duels on (any risk level), in your home town the cash over the duel limit goes in,
+    // so the duels can start (live: "deposit when cash is at least $1,000" kept $569 on you and no duel ran).
+    if (s.duelPlayers && !noDuels() && s.duelRisk !== 'off') above = Math.min(above, playerDuelCashMax() + 1);
     if (amount <= 0 || (!force && cash < above)) {
-      if (cash >= 500) logOnce('nodep' + Math.floor(cash / 1000), 'In ' + town.name + ' with $' + num(cash) + ' but not depositing: ' + (amount <= 0 ? '"keep this much cash" is $' + num(s.bankKeep) : '"deposit when cash is at least" is $' + num(above)) + ' (Settings → Money).', 'warn');
+      const keptFor = (forOrders > 0 ? 'orders to ' + s.helperName + ' (Trades → "Save cash for orders")' : '') + (forOrders > 0 && forQuests > 0 ? ' and ' : '') + (forQuests > 0 ? 'quest items on the shopping list' : '');
+      if (cash >= 500) logOnce('nodep' + Math.floor(cash / 1000), 'In ' + town.name + ' with $' + num(cash) + ' but not depositing: ' + (amount <= 0 ? (keptFor ? 'the cash is kept for ' + keptFor : '"keep this much cash" is $' + num(s.bankKeep) + ' (Settings → Money)') : '"deposit when cash is at least" is $' + num(above) + ' (Settings → Money)') + '.', 'warn');
       return false;
     }
     if (!force && now() - (state.lastDepositAt || 0) < 10 * 60000) return false;
@@ -2539,6 +3089,8 @@
     for (const v of Object.values(state.visits || {})) {
       for (const vq of (v && v.quests) || []) for (const r of vq.reqs || []) if (r.kind === 'item' && r.itemId) bump(m, baseId(r.itemId), r.count || 1);
     }
+    // v2.0.8: and the items the next steps of a chain want (not sold while they wait for the trip)
+    for (const lq of lookAheadQuests()) for (const r of lq.reqs) bump(m, baseId(r.itemId), r.count || 1);
     return m;
   }
   const bump = (obj, k, n) => (obj[k] = (obj[k] || 0) + (n == null ? 1 : n));
@@ -2951,9 +3503,9 @@
   // During the XP grind: a job that brings materials you still need and good XP at the same time. Among jobs that
   // are at least half as good for the materials as the best one, the best mix of items and XP per energy wins;
   // walking costs a point per hour.
-  function planMaterials(q, from) {
+  function planMaterials(q, from, force) {
     const s = S();
-    if (!s.farmMaterials || !C.jobs || !from) return null;
+    if ((!s.farmMaterials && !force) || !C.jobs || !from) return null;
     const needs = materialNeeds(q).filter((e) => e.left > 1e-9);
     if (!needs.length) return null;
     const opts = [];
@@ -3164,7 +3716,7 @@
     if (head && !isSleepTask(head)) return false;
     if (now() - (state.lastSellAt || 0) < 30 * 60000) return false;
     state.lastSellAt = now();
-    const list = sellCandidates();
+    const list = sellCandidates().concat(gearSellCandidates().filter(gearForShop).slice(0, 10));
     if (!list.length) return false;
     if (s.dryRun) {
       logOnce('dry', '[dry run] would sell ' + list.map((x) => x.count + '× ' + x.name).join(', '));
@@ -3179,13 +3731,22 @@
         break;
       }
       let r;
-      try {
-        r = await ajax('call', 'building_general', 'sell', { inv_id: invId, town_id: town.id, item_id: x.itemId, count: x.count, last_inv_id: G.lastInvId() });
-      } catch (e) {
-        r = { error: true, msg: e.message };
+      const shops = x.gear ? Array.from(new Set([shopOf(x.type), 'building_general'])) : ['building_general'];
+      for (const shop of shops) {
+        try {
+          r = await ajax('call', shop, 'sell', { inv_id: invId, town_id: town.id, item_id: x.itemId, count: x.count, last_inv_id: G.lastInvId() });
+        } catch (e) {
+          r = { error: true, msg: e.message };
+        }
+        if (!r.error) break;
       }
       if (r.error) {
         log('Could not sell ' + x.name + ': ' + errText(r), 'warn');
+        if (x.gear) {
+          if (!state.keepItems) state.keepItems = {};
+          state.keepItems[x.base] = true; // not asked again
+          continue;
+        }
         break;
       }
       try {
@@ -3199,7 +3760,7 @@
       bump(rep.sold, x.name, x.count);
       rep.soldMoney += x.count * x.price;
       if (rep.bagSeen[x.base] != null) rep.bagSeen[x.base] = Math.max(0, rep.bagSeen[x.base] - x.count);
-      log('Sold ' + x.count + '× ' + x.name + ' (~$' + num(x.count * x.price) + ').', 'good');
+      log('Sold ' + x.count + '× ' + x.name + ' (~$' + num(x.count * x.price) + ')' + (x.gear ? ' to the ' + shopOf(x.type).replace('building_', '') + ' (' + x.why + ')' : '') + '.', 'good');
     }
     return sold > 0;
   }
@@ -3253,7 +3814,12 @@
     if (C.quests) C.quests.list.forEach((qq) => qq.reqs.forEach((r) => r.kind === 'wear' && r.itemId && out.add(Number(r.itemId))));
     return out;
   }
-  const slotFree = (slot) => !questWearIds().has(G.wornId(slot));
+  const slotFree = (slot) => {
+    const worn = G.wornId(slot);
+    if (!worn) return true;
+    for (const id of questWearIds()) if (sameItem(id, worn)) return false; // v2.1.5: whichever id the game reports
+    return true;
+  };
   function setWear(kind) {
     if (kind === 'travel') {
       const fa = fastestAnimal();
@@ -3283,7 +3849,7 @@
     const w = setWear(kind);
     if (!w) return false;
     let n = 0;
-    for (const slot of Object.keys(w)) if (Number(w[slot]) && G.wornId(slot) !== Number(w[slot]) && slotFree(slot) && (await wearItem(w[slot]))) n++;
+    for (const slot of Object.keys(w)) if (Number(w[slot]) && !sameItem(G.wornId(slot), w[slot]) && slotFree(slot) && (await wearItem(w[slot]))) n++;
     return n;
   }
   // Clothes a quest asks for, once they are in the bag: put on (and kept on until the quest is done).
@@ -3369,7 +3935,7 @@
     const it = G.item(itemId);
     const slot = it && it.type;
     if (!slot) return false;
-    if (G.wornId(slot) === Number(itemId)) return true;
+    if (sameItem(G.wornId(slot), itemId)) return true;
     const bi = G.bagItem(itemId);
     if (!bi || typeof Wear === 'undefined' || typeof Wear.carry !== 'function') return false;
     try {
@@ -3377,7 +3943,7 @@
     } catch (e) {
       return false;
     }
-    return waitFor(() => G.wornId(slot) === Number(itemId), 6000);
+    return waitFor(() => sameItem(G.wornId(slot), itemId), 6000);
   }
   // Before queueing a job: put on the best clothes you own for it. Your normal clothes are remembered first.
   async function dressFor(jobId) {
@@ -3390,7 +3956,7 @@
     }
     const change = ids.filter((id) => {
       const it = G.item(id);
-      return it && it.type && G.wornId(it.type) !== id && G.bagItem(id) && slotFree(it.type);
+      return it && it.type && !sameItem(G.wornId(it.type), id) && G.bagItem(id) && slotFree(it.type);
     });
     if (!change.length) return;
     if (!state.dressed || !state.defaultWear) state.defaultWear = state.defaultWear || G.wearNow();
@@ -3401,29 +3967,42 @@
       log('Wearing the best clothes for ' + G.jobName(jobId) + ': ' + done.join(', ') + '.');
     }
   }
-  // Clothes follow the job you are working on. Queued jobs showed 0 labor points until they start, so the game
-  // fixes them when a job starts: the best set for the running job (or for the next one when the running one ends
-  // within 20 s); your normal clothes when no job runs (sleeping, walking, idle). A change only when the job
-  // changes, so a row of the same job keeps the same clothes.
+  // v2.0.3: the game reads your clothes when a task STARTS (the wiki); changing them while it runs changes nothing for
+  // it. Before, the clothes followed the running job (and the next one only in its last 20 s), so a job usually
+  // started in the previous job's clothes. Now the clothes for the NEXT task go on as soon as the running one has
+  // started, and a task added to an empty queue is dressed for before it is added (addJob / queueTask).
+  const taskStarted = (t) => {
+    const d = (t && t.data) || {};
+    const ds = Number(d.date_start) || 0;
+    return !ds || (ds < 1e12 ? ds * 1000 : ds) <= now() + 1000;
+  };
   async function dressForQueue(q) {
     const s = S();
     if (!s.autoEquip || s.dryRun) return;
-    const head = q[0];
-    let target = 0;
-    if (head && tType(head) === 'job') {
-      target = tJobId(head);
-      const dd = Number(head.data && head.data.date_done) || 0;
-      const left = dd ? (dd < 1e12 ? dd * 1000 : dd) - now() : Infinity;
-      const next = q[1];
-      if (left < 20000 && next && tType(next) === 'job') target = tJobId(next);
+    // v2.0.9: the game refuses any clothes change while a duel is queued; a duel session dresses itself.
+    if (q.some((t) => /duel/.test(tType(t))) || (state.duelSess && state.duelSess.phase !== 'drain')) return;
+    if (!q.length) {
+      if (state.dressed) {
+        await dressDefault();
+        state.dressedJob = 0;
+      }
+      return;
     }
+    const next = taskStarted(q[0]) ? q[1] : q[0];
+    if (!next) return; // only the running task: its clothes stay on until something else is queued
+    await dressForTask(next);
+  }
+  async function dressForTask(head, jobHint) {
+    const s = S();
+    if (!s.autoEquip || s.dryRun || !head) return;
+    const target = tType(head) === 'job' ? tJobId(head) || Number(jobHint) || 0 : 0;
     if (target) {
       if (state.dressedJob === target) return; // same job: same clothes (no swapping between equal items)
       C.dressCheck = now();
       await dressFor(target);
       state.dressedJob = target;
       state.dressed = true;
-    } else if (head && (tType(head) === 'build' || /duel/.test(tType(head)))) {
+    } else if (tType(head) === 'build' || /duel/.test(tType(head))) {
       // Construction: the best clothes for construction labor points. A player duel: the duel set.
       const kind = tType(head) === 'build' ? 'build' : 'duel';
       const mark = kind === 'build' ? -2 : -3;
@@ -3433,7 +4012,7 @@
       state.dressedJob = mark;
       state.dressed = true;
       if (n) log((kind === 'build' ? 'Construction' : 'Duel') + ' clothes on (' + n + ' items).');
-    } else if (head && tType(head) === 'walk' && s.travelGear) {
+    } else if (tType(head) === 'walk' && s.travelGear) {
       // A walk (a trip, a quest giver, the bank): your fastest horse.
       if (state.dressedJob === -1) return;
       if (!state.defaultWear) state.defaultWear = G.wearNow();
@@ -3442,7 +4021,7 @@
       state.dressed = true;
       if (n) log('Fastest horse on for the walk.');
     } else if (state.dressed) {
-      await dressDefault();
+      await dressDefault(); // sleep and the rest: your normal clothes
       state.dressedJob = 0;
     }
   }
@@ -3453,7 +4032,7 @@
     let ok = true;
     for (const slot of Object.keys(w)) {
       const id = Number(w[slot]);
-      if (id && G.wornId(slot) !== id && slotFree(slot) && !(await wearItem(id))) ok = false;
+      if (id && !sameItem(G.wornId(slot), id) && slotFree(slot) && !(await wearItem(id))) ok = false;
     }
     state.dressed = !ok;
     if (ok) logOnce('undress', 'Back in your normal clothes.');
@@ -3580,6 +4159,7 @@
     }
     if (focus === 'duel') aTarget = duelAttr();
     if (focus === 'xp' && !xpT) aTarget = duelAttr();
+    if (focus === 'jobs') aTarget = jobsAttr();
     if (focus === 'balanced' && freeA > 0) Object.assign(attrs, balancedAttrs(freeA));
     else if (freeA > 0) attrs[aTarget] = freeA;
     let leftS = freeS;
@@ -3615,7 +4195,17 @@
       for (const k of Object.keys(skills)) have[k] = (Number(have[k]) || 0) + skills[k];
       const add = sharePoints(leftS, balancedWeights(), have, {});
       for (const k of Object.keys(add)) skills[k] = (skills[k] || 0) + add[k];
-      notes.push('balanced build: ' + duelStyle() + ' duel skills, your best XP jobs\' skills, health');
+      notes.push(noDuels() ? 'balanced build: your best XP jobs\' skills, health (no duels)' : 'balanced build: ' + duelStyle() + ' duel skills, your best XP jobs\' skills, health');
+      leftS = 0;
+    }
+    if (leftS > 0 && focus === 'jobs') {
+      // v2.0.6: each point to the skill furthest below its share of the jobs build (the same target the reskill uses).
+      const have = Object.assign({}, (C.skillOv && C.skillOv.skills) || {});
+      for (const k of Object.keys(skills)) have[k] = (Number(have[k]) || 0) + skills[k];
+      for (const k of Object.keys(attrs)) for (const sk of Object.keys(SKILL_ATTR)) if (SKILL_ATTR[sk] === k) have[sk] = (Number(have[sk]) || 0) + attrs[k];
+      const add = sharePoints(leftS, jobsWeights(), have, {});
+      for (const k of Object.keys(add)) skills[k] = (skills[k] || 0) + add[k];
+      notes.push('jobs & quests build: job, quest and crafting skills, health, riding' + (noDuels() ? '' : ', duels after'));
       leftS = 0;
     }
     if (leftS > 0 && focus !== 'build') {
@@ -3651,7 +4241,11 @@
     state.skillSeen = { a: freeA, s: freeS, at: now(), build: Number(r.skills && r.skills.build) || 0 };
     C.skillOv = { at: now(), attrs: r.attributes || {}, skills: r.skills || {}, freeA, freeS, raw: r };
     if (!freeA && !freeS) return false;
-    const plan = skillPlanFor(freeA, freeS);
+    // v1.9.7: points freed at the shaman for a queued shift go where the shift says first.
+    const shTo = shiftTargets(freeS);
+    const plan = skillPlanFor(freeA, freeS - sumObj(shTo));
+    for (const k of Object.keys(shTo)) plan.skills[k] = (plan.skills[k] || 0) + shTo[k];
+    if (sumObj(shTo)) plan.notes.unshift('skill shift: ' + sumObj(shTo) + ' freed at the shaman');
     const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
     const data = JSON.stringify({ attribute_modifications: plan.attrs, skill_modifications: plan.skills, attribute_points_used: sum(plan.attrs), skill_points_used: sum(plan.skills) });
     let res;
@@ -3671,6 +4265,7 @@
       for (const k of Object.keys(plan.skills)) bump(balGiven('s'), k, plan.skills[k]);
     }
     log('Skill points spent: ' + text + (plan.notes.length ? ' (' + plan.notes.join('; ') + ')' : '') + '.', 'good');
+    if (sumObj(shTo)) shiftSpent(shTo);
     C.skillOv = null; // re-read for the Skills tab
     noteExtra('skills', text);
     if (C.jobs) C.jobs.at = 0; // labor points changed
@@ -3801,6 +4396,18 @@
     while ((m = re.exec(t))) out.push({ lp: Number(m[1]), job: strip(m[2]).replace(/[.,;:]+$/, '').trim().toLowerCase() });
     return out;
   }
+  // v2.1.4: an item in the bag that adds at least `short` labor points for this job: {itemId, name, lp} or null.
+  function boostFor(job, short) {
+    if (!S().jobBoostItems || !job) return null;
+    const name = strip(job.name || '').toLowerCase();
+    for (const x of G.bagItems()) {
+      const it = x.item;
+      if (!it || it.usetype !== 'use' || keepItem(it)) continue;
+      const hit = jobBoosts(it).find((o) => o.job === name && o.lp >= short);
+      if (hit) return { itemId: x.itemId, name: strip(it.name), lp: hit.lp };
+    }
+    return null;
+  }
   async function maybeJobBoost() {
     const s = S();
     if (!s.jobBoostItems || s.dryRun || !C.jobs || now() < (C.boostWait || 0)) return false;
@@ -3907,7 +4514,10 @@
         if (!r.itemId || (r.kind !== 'item' && r.kind !== 'wear') || r.solved) continue;
         const base = baseId(r.itemId);
         const need = r.kind === 'wear' ? 1 : r.count || 1;
-        const have = G.bagCount(r.itemId) + (r.kind === 'wear' && G.wornId((G.item(r.itemId) || {}).type) === fullId(base) ? 1 : 0);
+        // v2.1.4: bought and waiting at another town's market counts as had (live: Cigars bought for $1,500, then again
+        // for $3,000 before the first one was picked up, and a third planned at $9,900).
+        const waiting = (Array.isArray(state.pickups) ? state.pickups : []).filter((p) => p && p.base === base && now() - p.at < 14 * 86400000).reduce((a, p) => a + (Number(p.count) || 1), 0);
+        const have = G.bagCount(r.itemId) + waiting + (r.kind === 'wear' && G.wornId((G.item(r.itemId) || {}).type) === fullId(base) ? 1 : 0);
         if (have >= need) continue;
         if (jobSources(base).length) continue; // a job you can do drops it: farmed, not bought
         if (questRecipeFor(base)) continue; // v1.9.5: one of your recipes makes it: crafted, not bought
@@ -4002,7 +4612,7 @@
     if (home) await fetchAllMarket();
     else {
       if (!Array.isArray(state.pickups)) state.pickups = [];
-      state.pickups.push({ town: marketTownAt(pick.x, pick.y), name: pick.count + '× ' + name, at: now() });
+      state.pickups.push({ town: marketTownAt(pick.x, pick.y), name: pick.count + '× ' + name, at: now(), base: e.base, count: Number(pick.count) || 1 });
     }
     if (state.wanted) delete state.wanted[e.base];
     return true;
@@ -4041,11 +4651,14 @@
     const s = S();
     if (!state.listed || typeof state.listed !== 'object') state.listed = {};
     let did = 0;
-    for (const x of sellCandidates().slice(0, 6)) {
+    const gearList = s.sellSpareGear === 'market' ? gearSellCandidates().filter((g) => !gearForShop(g)).slice(0, 4) : [];
+    // v1.9.9: spare gear is listed even with "sell products on the market" off (the helper character keeps that off)
+    for (const x of (s.marketSell ? sellCandidates().slice(0, 6) : []).concat(gearList)) {
       const it = G.item(x.itemId) || {};
       const shopTotal = x.count * x.price;
       const minProfit = Math.max(1, Number(s.marketMinProfit) || 0);
-      const orders = await marketSearch(x.name, true);
+      // v1.9.9: the helper character sells into no one's buy orders but its owner's (its helper script fills those)
+      const orders = isHelperChar() ? [] : await marketSearch(x.name, true);
       const fill = (orders || []).filter((o) => o.base === x.base && o.count <= x.count && o.buyNow > 0 && atHomeMarket(o) && o.buyNow - o.count * x.price >= minProfit).sort((a, b) => b.buyNow / b.count - a.buyNow / a.count)[0];
       if (fill) {
         let r;
@@ -4072,8 +4685,12 @@
       const days = 2;
       const total = unit * x.count;
       const fee = Math.ceil(Math.trunc(total * 0.02 * 10 + days * 3) / 10);
-      if (!(unit > x.price) || total - fee - shopTotal < minProfit) continue;
+      if (!(unit > x.price) || total - fee - shopTotal < minProfit) {
+        if (x.gear) state.listed[x.base] = { at: now(), days: 0, tries: 1, ok: false, shop: true }; // not worth it: the shop
+        continue;
+      }
       let r;
+      if (x.gear) setSellPermit(x, x.count, total);
       try {
         r = await ajax('call', 'building_market', 'putup', { town_id: h.id, item_id: x.itemId, itemcount: x.count, auctioncount: 1, sellrights: 2, auctionlength: days, description: '', direction: 'SELL', bidtype: 0, maxprice: total });
       } catch (err) {
@@ -4136,7 +4753,8 @@
     const h = G.homeTown();
     const wait = questCashNeed() > 0 ? 3 * 60000 : 30 * 60000; // v1.9.4: something to buy: don't make it wait
     if (s.dryRun || !h || !G.inHomeTown() || now() - (state.lastMarketAt || 0) < wait) return false;
-    if (!s.marketBuyQuest && !s.marketSell && !s.marketFlip && !s.helperAsk) return false;
+    const spareMarket = s.sellSpareGear === 'market';
+    if (!s.marketBuyQuest && !s.marketSell && !spareMarket && !s.marketFlip && !s.helperAsk) return false;
     state.lastMarketAt = now();
     await pickupAndNote();
     let did = false;
@@ -4147,7 +4765,7 @@
       }
     }
     if (s.helperAsk && (await askHelper(h))) did = true;
-    if (s.marketSell && s.autoSell && (await sellOnMarket(h))) did = true;
+    if ((s.marketSell || spareMarket) && s.autoSell && (await sellOnMarket(h))) did = true;
     if (s.marketFlip && marketBudget() > 0 && (await flipMarket(h))) did = true;
     return did;
   }
@@ -4345,7 +4963,7 @@
     return false;
   }
 
-  // ---- items from your helper character: it fills YOUR buy orders at your home market and nobody
+  // ---- items from your helper character (the helper character): it fills YOUR buy orders at your home market and nobody
   // else's, so nothing is ever listed where other players could buy it first. AutoFarm decides what to ask for:
   // quest items that take long to farm (or that no job gives), wearables only up to your level, and your wish list.
   // The price is the store's sell price (at least $1): the money goes to the helper's bank and comes back to you.
@@ -4429,18 +5047,24 @@
     }
     return out;
   }
-  // Cash to keep out of the bank for the helper orders still to go up (at most what today's limit still allows).
+  // Cash to keep out of the bank for the helper orders still to go up. v2.0.1: at most "helperSaveMax" (0 = none),
+  // the cheapest orders first. Before, every order counted: live, the main character kept $107,000+ for Captain's gear it never
+  // had on hand, so it carried its cash for days, never banked, and player duels (cash ≤ $100) never ran.
   function helperCashNeed() {
-    const plan = helperOrderPlan();
+    const cap = Math.max(0, Number(S().helperSaveMax) || 0);
+    if (!cap) return 0;
+    const plan = helperOrderPlan().slice().sort((a, b) => a.total - b.total);
     if (!plan.length) return 0;
     const left = Math.max(0, (Number(S().helperDayMax) || 0) - dayCount('helper').n);
     let sum = 0;
-    let gear = 0;
+    let day = 0;
     for (const p of plan) {
-      if (p.gear) gear += p.total; // gear you pasted from the helper: no daily limit (the money comes back)
-      else if (sum + p.total <= left) sum += p.total;
+      if (sum + p.total > cap) break;
+      if (!p.gear && day + p.total > left) continue; // gear you pasted from the helper has no daily limit
+      sum += p.total;
+      if (!p.gear) day += p.total;
     }
-    return sum + gear;
+    return sum;
   }
   async function askHelper(h) {
     const s = S();
@@ -4452,10 +5076,19 @@
     }
     const days = Math.max(1, Number(s.helperDays) || 3);
     let n = 0;
-    for (const { w, pending, need, top, unit, total, gear } of helperOrderPlan()) {
+    // v2.0.1: the cheapest first, so the cash on hand moves as many pieces as it can.
+    for (const { w, pending, need, top, unit, total, gear } of helperOrderPlan().slice().sort((a, b) => a.total - b.total)) {
       const d = dayCount('helper');
       if (G.cash() < total) {
-        logOnce('helpcash' + w.base, 'Asking ' + s.helperName + ' for ' + need + '× ' + w.name + ' waits for $' + num(total) + ' cash on you (you carry $' + num(G.cash()) + '; a buy order is paid from your pocket, not the bank).', 'warn');
+        const cap = Math.max(0, Number(s.helperSaveMax) || 0);
+        logOnce(
+          'helpcash' + w.base + ':' + utcDay(),
+          'Asking ' + s.helperName + ' for ' + need + '× ' + w.name + ' ($' + num(total) + ') waits: you carry $' + num(G.cash()) + ' (a buy order is paid from the cash you carry, not the bank). ' +
+            (total > cap
+              ? 'Orders go up from the cash you have at a bank stop; to save up for this one, set Trades → "Save cash for orders" to $' + num(total) + ' or more (player duels wait while that cash is carried).'
+              : 'Saving up for it (up to $' + num(cap) + ').'),
+          'warn'
+        );
         continue;
       }
       if (!gear && d.n + total > (Number(s.helperDayMax) || 0)) {
@@ -4559,7 +5192,7 @@
     const other = isHelperChar() ? 'your main character' : s.helperName;
     if (!G.inHomeTown()) {
       if (q.length > 1 || typeof TaskWalk === 'undefined') return false;
-      if (q.some((t) => tType(t) === 'walk')) return setPlanText('Meeting: walking home') || true;
+      if (q.some(isWalkTask)) return setPlanText('Meeting: walking home') || true;
       const from = queueEndPos(q);
       const secs = from ? wayTime(from, h) : NaN;
       if (!isFinite(secs) || secs > 45 * 60) {
@@ -4608,6 +5241,7 @@
         if (left.length) C.meetHadGear = true;
       }
     }
+    state.lastProgress = now(); // v2.0.5: waiting for the meeting is not "stuck" (live: a page reload every 3 minutes)
     if (q.length) return false; // a task of yours (or a short one) runs: the wait goes on after it
     setPlanText('Meeting ' + other + ' in ' + h.name + ' until ' + fmtWhen(state.meetUntil));
     return true;
@@ -4619,18 +5253,36 @@
     const v = Number(Character.duelLevel || Character.duel_level || (Character.duel && Character.duel.level));
     return isFinite(v) && v > 0 ? v : 0;
   }
+  // v2.0.5: the most cash on you for a player duel: Hunt allows duelHuntMaxCash, the other levels duelMaxCash.
+  function playerDuelCashMax() {
+    const s = S();
+    const base = Number(s.duelMaxCash) || 0;
+    return riskKey() === 'hunt' ? Math.max(base, Number(s.duelHuntMaxCash) || 0) : base;
+  }
   async function maybeDuelPlayer(q) {
     const s = S();
+    if (noDuels()) return false;
     if (!s.duelPlayers || s.duelRisk === 'off' || s.dryRun || typeof TaskDuel === 'undefined' || now() < (C.pduelWait || 0)) return false;
     C.pduelWait = now() + (riskKey() === 'hunt' ? 3 : 10) * 60000;
     const d = dayCount('pduels');
     if (d.n >= (Number(s.duelPlayersPerDay) || 0) || now() < (state.pduelPause || 0)) return false;
     if (q.length >= queueSlots() || q.some((t) => /duel/.test(tType(t)))) return false;
-    if (G.cash() > (Number(s.duelMaxCash) || 0)) return false; // bank first: a lost duel takes the cash you carry
-    if (pct(G.health(), G.maxHealth()) < (Number(s.duelMinHpPct) || 80)) {
+    if (!duelEnergyOk('player')) return false; // v2.0.7
+    const hunt = riskKey() === 'hunt';
+    // v2.0.5: Hunt duels with more cash on you (duelHuntMaxCash) and from a lower HP (duelHuntHpPct); it says why it waits.
+    const cashMax = playerDuelCashMax();
+    if (G.cash() > cashMax) {
+      if (hunt) logOnce('huntwhy', 'Hunt: player duels wait while you carry $' + num(G.cash()) + ' (more than $' + num(cashMax) + ', Duels tab): banked at the next stop in your home town.');
+      return false; // bank first: a lost duel takes the cash you carry
+    }
+    const hpMin = hunt ? Math.max(20, Math.min(100, Number(s.duelHuntHpPct) || 60)) : Number(s.duelMinHpPct) || 80;
+    if (pct(G.health(), G.maxHealth()) < hpMin) {
       // A health item instead of waiting, when you have one whose amount is known.
-      const need = Math.ceil(((Number(s.duelMinHpPct) || 80) / 100) * G.maxHealth());
-      if (!(await useBar('hp', need, 'HP for a duel')) || pct(G.health(), G.maxHealth()) < (Number(s.duelMinHpPct) || 80)) return false;
+      const need = Math.ceil((hpMin / 100) * G.maxHealth());
+      if (!(await useBar('hp', need, 'HP for a duel')) || pct(G.health(), G.maxHealth()) < hpMin) {
+        if (hunt) logOnce('huntwhy', 'Hunt: player duels wait for HP ' + hpMin + '%+ (now ' + pct(G.health(), G.maxHealth()) + '%).');
+        return false;
+      }
     }
     const mine = myDuelLevel();
     if (!mine) {
@@ -4663,7 +5315,16 @@
         } else rankOpponents(pcs, mine, false); // the list on the tab shows the odds without a buff
       } else if (pick && S().duelBuffs === 'always') buff = true;
     }
-    if (!pick) return false;
+    if (!pick) {
+      if (hunt) logOnce('huntwhy', 'Hunt: no player within ' + Math.round(duelWalkSecs() / 60) + ' min with a ' + huntPct() + '%+ win chance (' + pcs.length + ' looked at). Looks again in 3 minutes.');
+      return false;
+    }
+    // v2.0.9: a duel session only asks whether there is someone to duel (the duel goes in once the queue is empty
+    // and the duel set is on).
+    if (C.duelPickOnly) {
+      C.duelPicked = { kind: 'player', name: pick.name, id: pick.id };
+      return true;
+    }
     if (buff && !(await useDuelBuff(pick.name)) && !ranked.find((o) => o.j.ok)) return false;
     const e0 = G.energy();
     let ok = false;
@@ -4704,7 +5365,17 @@
     const lostHp = pct(G.health(), G.maxHealth()) < 50 && G.health() < l.hp;
     const lost = lostHp || cash < 0;
     const unknown = !lost && !xp && G.health() >= l.hp;
-    noteDuel({ kind: 'player', name: l.name, delta: l.delta, opp: l.dl, won: unknown ? null : !lost, xp: lost ? 0 : xp, cash, energy: l.energy || 0, buff: !!l.buff, p: l.p });
+    noteDuel({ kind: 'player', name: l.name, delta: l.delta, opp: l.dl, won: unknown ? null : !lost, xp: lost ? 0 : xp, cash, energy: l.energy || 0, buff: !!l.buff, p: l.p, bounty: l.bounty || 0 });
+    if (l.bounty) {
+      // v1.9.8: a bounty duel
+      if (!Array.isArray(state.bountyLog)) state.bountyLog = [];
+      state.bountyLog.push({ at: now(), name: l.name, bounty: l.bounty, won: unknown ? null : !lost, cash, xp: lost ? 0 : xp });
+      if (state.bountyLog.length > 20) state.bountyLog.splice(0, state.bountyLog.length - 20);
+      if (!unknown && !lost) {
+        noteExtra('bounties', 'Won against ' + l.name + ': bounty $' + num(l.bounty) + (cash > 0 ? ' (cash +$' + num(cash) + ')' : ''));
+        if (state.wanted) state.wanted.at = 0; // read the list again: that bounty is gone
+      } else if (lost) noteExtra('bounties', 'Lost against ' + l.name);
+    }
     const rep = R();
     if (!rep.duels) rep.duels = { won: 0, lost: 0, xp: 0 };
     if (unknown) {
@@ -4716,7 +5387,7 @@
     if (lost) {
       const h = duelLossPause('player', l.name);
       log('The duel against ' + l.name + ' looks lost (HP ' + G.health() + (cash < 0 ? ', $' + num(-cash) + ' gone' : '') + '): no player duels for ' + h + ' hours.', 'warn');
-    } else log('Duel against ' + l.name + ' won' + (xp ? ': +' + xp + ' XP' : '') + (cash > 0 ? ', +$' + num(cash) : '') + '.', 'good');
+    } else log('Duel against ' + l.name + ' won' + (xp ? ': +' + xp + ' XP' : '') + (cash > 0 ? ', +$' + num(cash) : '') + (l.bounty ? '. Bounty on them: $' + num(l.bounty) + (cash >= l.bounty ? ' (in your cash)' : ' (if it is not in your cash, the game paid it to the bank or by message)') : '') + '.', 'good');
   }
 
   // ---- town recruiting: invite players without a town nearby (a few a day; needs the right to invite)
@@ -4759,6 +5430,173 @@
   function presetWear(name) {
     const p = state.presets && state.presets[name];
     return p ? Object.assign({}, state.defaultWear || {}, p) : null;
+  }
+
+  // ---- v2.0.8: quest chains looked ahead (from tw-db.info). The game shows the next quest of a chain only once you
+  // accept it, often at a far place. With the steps known, the items the next steps there want are gathered BEFORE
+  // the trip (2 planks for the sword master at Little Eagle), so one trip turns in several quests. Jobs and duels of
+  // those steps count only once accepted: they are done there, after accepting. Ids are the game's quest ids.
+  // Step: [id, title, place it is accepted at ('' = a town saloon), items [[image name, count]], jobs, duel].
+  const QUEST_CHAINS = {
+    'Save the saloon, part 2': [
+      [530, 'New bandits', '', [], [], "Bad McQueen's henchman"],
+      [531, 'Arming up', '', [], ['Attaching spurs (4x)']],
+      [532, 'Arming up', '', [['cottonbale', 1], ['needleandthreat', 1]], ['Picking cotton (1x)']],
+      [533, 'Arming up', ''],
+      [534, 'Arming up', ''],
+      [535, 'Trading', ''],
+      [536, 'Horse', ''],
+      [537, 'Arming up', '', [['tabacco', 1]]],
+      [538, 'The sword master', ''],
+      [539, 'The sword master', 'Little Eagle', [['planks', 2]]],
+      [540, 'The sword master', 'Little Eagle', [], ['Tanning deer skin (4x)']],
+      [541, 'The sword master', 'Little Eagle', [], ['Hunting turkey (4x)']],
+      [542, 'The trap', '', [], ['Cowboy (4x)']],
+      [543, 'Choose a weapon', ''],
+      [544, 'Showdown', '', [], [], 'Bad McQueen'],
+    ],
+    'The avenger': [
+      [1300, 'The past', '', [], ['Scare birds off the field (4x)']],
+      [1301, 'Bravery', '', [], ['Guarding the fort (30 Minutes)']],
+      [1302, 'The first attack', '', [], [], 'Fighter of the red hand'],
+      [1303, 'Red hand', '', [['turkey', 2]]],
+      [1304, 'Wisdom', "Waupee's Grandfather", [['sugar', 5], ['beans', 2], ['berrys', 2]]],
+      [1305, 'Jack', '', [], ['Cowboy (6 Hours)']],
+      [1306, 'William', '', [], ['Harvesting fields (30 Minutes)']],
+      [1307, 'Mill', '', [['flour', 4]]],
+      [1308, 'Revelation', '', [], ['Mow pasture (30 Minutes)']],
+      [1309, 'Journey into the past', "Waupee's Grandfather"],
+      [1310, 'Thomas', ''],
+      [1397, 'Thomas', 'Thomas Herson'],
+      [1398, 'Thomas', 'Thomas Herson'],
+      [1399, 'Thomas', 'Thomas Herson'],
+      [1311, 'Thomas', 'Thomas Herson', [['pony', 1], ['crutch_accurate', 1]]],
+      [1312, 'The second attack', '', [], [], 'Fighter of the red hand'],
+      [1313, 'The old fort', 'Old fort', [], ['Picking tomatoes (30 Minutes)']],
+      [1314, 'A battle won', 'Corn field', [['corn', 4]], ['Picking corn (30 Minutes)']],
+      [1315, 'The Chief', 'Camp of the Irkatchi', [], ['Demolishing the dam (30 Minutes)']],
+      [1316, 'Burned uniform', '', [['fabric', 3]]],
+      [1377, 'Tailored uniform', ''],
+      [1317, 'Chivington', '', [], ["Printing newspaper 'The Western Star' (2 Hours)"]],
+      [1318, 'Pastor Brahms', 'Old fort', [], ['Guarding the fort (8 Hours)']],
+      [1319, "Chivington's farm", "Chivington's farm", [['dynamite', 3], ['club', 5], ['leadshot', 2]]],
+      [1333, 'The missing button', ''],
+      [1320, 'The Irkatchi tribe', "Chivington's farm", [], ['Selling guns to Indians (10 Hours)']],
+      [1321, 'George Jackson', "Chivington's farm", [], [], 'George Jackson'],
+      [1322, "Breagon's hiding place", ''],
+      [1323, 'Mayor Breagon', 'Burham City', [], [], 'Deputy'],
+      [1324, 'Brave fighter', '', [], ['Serving in the army (10 Hours)']],
+      [1326, 'Irkatchi fighters', 'Camp of the Irkatchi', [], ['Hunting buffalo (10 Hours)']],
+      [1327, 'War preparations', '', [['sledgehammer', 1], ['hammer', 3], ['toolbox', 2], ['planks', 30], ['dynamite', 4]]],
+      [1328, 'Attack', 'Burham City', [], [], 'Sheriff'],
+      [1329, 'Hold the ranks!', 'Burham City', [], [], 'Marshall'],
+    ],
+    Unforgiven: [
+      [16, 'The rowdy', '', [['copper_pyrites', 1]]],
+      [17, 'The right outfit', ''],
+      [18, 'Gathering in the forest', '', [], ['Felling trees (4x)']],
+      [19, '3 henchmen', '', [], [], 'Henchman'],
+      [20, '3 henchmen', '', [['berrys', 3]]],
+      [21, 'Wood', '', [['planks', 3]]],
+      [22, 'Unforgiven', '', [], [], 'Unforgiven'],
+    ],
+    'The Dalton clan': [
+      [54, 'Tool box', '', [['toolbox', 1]]],
+      [55, 'Dynamite', '', [['dynamite', 2]]],
+      [56, 'Ambush at the bridge', '', [['ticket', 1]]],
+      [57, 'Lots of coffins', '', [['slicer', 1]]],
+      [58, 'Shootout in the saloon', '', [], [], 'Grat Dalton'],
+    ],
+    Gemstones: [
+      [33, 'Precious rocks on chains', '', [['indian_chain_blue', 1], ['indian_chain_green', 1]]],
+      [34, 'Precious rocks from the water', '', [['gems', 2]]],
+      [35, 'Precious rocks from the ground', '', [], [], 'Cemetery watchman'],
+      [36, 'Precious rocks from the grave', '', [['spade', 1]]],
+    ],
+  };
+  // tw-db shows items by their picture: the game's own name for some of them, in case the picture isn't found.
+  const LA_NAMES = { planks: ['planks', 'boards', 'board'], turkey: ['turkey'], sugar: ['sugar'], beans: ['beans'], berrys: ['berries'], flour: ['flour'], corn: ['corn'], fabric: ['roll of cloth', 'fabric'], dynamite: ['dynamite'], toolbox: ['tool box', 'toolbox'], ticket: ['train ticket'], slicer: ['slicer'], gems: ['semi-precious stones'], spade: ['spade'], copper_pyrites: ["fool's gold", 'copper pyrites'], cottonbale: ['bale of cotton', 'cotton bale', 'cotton'], needleandthreat: ['needle and thread'], tabacco: ['tobacco'], hammer: ['hammer'], sledgehammer: ['sledge hammer', 'sledgehammer'], club: ['club'], leadshot: ['lead shot', 'leadshot'], pony: ['pony'] };
+  const LA_STEPS = (() => {
+    const m = {};
+    for (const chain of Object.keys(QUEST_CHAINS)) QUEST_CHAINS[chain].forEach((st, i) => (m[st[0]] = { chain, i }));
+    return m;
+  })();
+  // Items the bot can name: bag, quests, job drops, wish list (base ids).
+  function itemPool() {
+    const pool = new Set();
+    for (const x of G.bagItems()) pool.add(baseId(x.itemId));
+    if (C.quests) for (const q of C.quests.list) for (const r of q.reqs) if (r.itemId) pool.add(baseId(r.itemId));
+    if (C.jobs) for (const j of Object.values(C.jobs.byId)) for (const d of j.durs) for (const i of d.items) pool.add(i.base);
+    for (const k of Object.keys(helperWishes())) pool.add(Number(k));
+    return pool;
+  }
+  // A tw-db picture name ("planks") to the game's item: its picture file first, then its English name.
+  function laItem(key) {
+    if (!C.laItems) C.laItems = {};
+    if (key in C.laItems) return C.laItems[key];
+    let hit = 0;
+    const pool = Array.from(itemPool());
+    const pic = new RegExp('/' + key.replace(/[^a-z0-9_]/gi, '') + '\\.png', 'i');
+    for (const b of pool) {
+      const it = G.item(b);
+      if (it && pic.test(String(it.image || it.img || ''))) {
+        hit = b;
+        break;
+      }
+    }
+    if (!hit) {
+      const names = LA_NAMES[key] || [key.replace(/_/g, ' ')];
+      for (const n of names) {
+        const b = pool.find((x) => G.itemName(x).toLowerCase() === n);
+        if (b) {
+          hit = b;
+          break;
+        }
+      }
+    }
+    if (hit || C.jobs) C.laItems[key] = hit; // remembered once the job drops are known
+    return hit;
+  }
+  // The steps that come after each quest you hold, while they are accepted at a far place (up to 3): as quests to
+  // gather for (items only), with what they want there (jobs, duels) for the log.
+  function lookAheadQuests() {
+    if (!S().questLookAhead || !C.quests) return [];
+    const held = new Set(C.quests.list.map((x) => Number(x.id)));
+    const out = [];
+    const seen = new Set();
+    for (const quest of C.quests.list) {
+      const at = LA_STEPS[Number(quest.id)];
+      if (!at || state.excludedQuests[quest.id]) continue;
+      const steps = QUEST_CHAINS[at.chain];
+      let n = 0;
+      for (let i = at.i + 1; i < steps.length && n < 3; i++) {
+        const st = steps[i];
+        if (!st[2]) break; // given in a town saloon: no trip, nothing to look ahead for
+        n++;
+        if (held.has(st[0]) || seen.has(st[0])) continue;
+        seen.add(st[0]);
+        const reqs = [];
+        const unknown = [];
+        for (const [key, count] of st[3] || []) {
+          const b = laItem(key);
+          if (b) reqs.push({ kind: 'item', itemId: fullId(b), count, solved: false, info: G.itemName(b) + ' 0/' + count });
+          else unknown.push(count + '× ' + key.replace(/_/g, ' '));
+        }
+        out.push({ id: 'la' + st[0], qid: st[0], title: st[1] + ' (' + at.chain + ')', place: st[2], after: quest.title, reqs, unknown, jobs: st[4] || [], duel: st[5] || '' });
+      }
+    }
+    return out;
+  }
+  // The log: what comes next where, once per step.
+  function noteLookAhead() {
+    for (const lq of lookAheadQuests()) {
+      const bits = [];
+      if (lq.reqs.length) bits.push(lq.reqs.map((r) => r.count + '× ' + G.itemName(r.itemId)).join(', ') + ' gathered before the trip');
+      if (lq.unknown.length) bits.push(lq.unknown.join(', ') + ' (not found in your bag or job drops yet)');
+      if (lq.jobs.length) bits.push('there, after accepting: ' + lq.jobs.join(', '));
+      if (lq.duel) bits.push('a duel against ' + lq.duel);
+      logOnce('la' + lq.qid, 'Look-ahead (tw-db.info): after "' + lq.after + '" comes "' + lq.title + '" at ' + lq.place + (bits.length ? ': ' + bits.join('; ') : ': nothing to bring') + '.');
+    }
   }
 
   // ---- far trips (the sword master, the Master Field Cook): only when you are away or at night
@@ -4833,7 +5671,8 @@
       const pt = Array.isArray(ql[k]) && Array.isArray(ql[k][0]) ? ql[k][0] : null;
       if (!pt) continue;
       const old = state.locInfo[k];
-      if (old && now() - old.at < every) continue;
+      if (old && old.bad && now() - old.at < 7 * 86400000) continue; // v2.1.2: the game doesn't know this number as a giver
+      if (old && now() - old.at < every && (old.ekey !== undefined || old.err)) continue; // v2.1.0: asked again once for its key
       if (asked >= (pickup ? 6 : 4)) break;
       asked++;
       let r;
@@ -4851,7 +5690,15 @@
       }
       const titles = (e.open || e.quests || []).map((x) => strip((x && (x.title || x.name)) || '')).filter(Boolean);
       const name = strip(e.name || e.employer_name || e.title || (r && (r.name || r.employer_name)) || '');
-      state.locInfo[k] = { at: now(), x: Number(pt[0]), y: Number(pt[1]), name, quests: titles.slice(0, 15), err: r && r.error ? errText(r) : '' };
+      // v2.1.0: the giver's own key (e.g. "tiny_eagle"): the game walks to a map giver by it (TaskWalk(key,
+      // 'questgiver', x, y), like the giver window's walk button). The minimap's number is only the location's id.
+      const ekey = strip(String(e.key || e.employer_key || (r && (r.key || r.employer_key)) || ''));
+      if (isUnknownEmployer(r)) {
+        state.locInfo[k] = Object.assign({}, old || {}, { at: now(), x: Number(pt[0]), y: Number(pt[1]), bad: true, ekey: (old && old.ekey) || '', err: errText(r) });
+        logOnce('locbad' + k, 'Quest location ' + k + ': the game does not know it as a quest giver ("' + errText(r) + '"); not asked again for a week. Walks there use the giver key known for the place (tw-db), else the way round via the job next to it.');
+        continue;
+      }
+      state.locInfo[k] = { at: now(), x: Number(pt[0]), y: Number(pt[1]), name, ekey: ekey && ekey !== String(k) ? ekey : '', quests: titles.slice(0, 15), err: r && r.error ? errText(r) : '' };
       if ((name || titles.length) && !old) log('Quest location ' + k + ': ' + (name || 'someone') + (titles.length ? ' (quests: ' + titles.slice(0, 3).join(', ') + ')' : '') + '.');
       if (!pickup || (r && r.error)) continue;
       const giver = { key: k, name: name || locLabel(k) };
@@ -4891,28 +5738,52 @@
       if (hit) {
         const li = state.locInfo[hit];
         Object.assign(g, { key: hit, x: li.x, y: li.y, auto: true });
-        log(g.name + ': found at ' + locLabel(hit) + ' (' + li.x + ',' + li.y + '). The trip runs when you are away or at night.', 'good');
+        log(g.name + ': found at ' + locLabel(hit) + ' (' + li.x + ',' + li.y + '). ' + (farTripsAnyTime() ? 'The trip runs once the quest work nearby is done.' : 'The trip runs when you are away or at night.'), 'good');
       }
     }
     return asked > 0;
   }
-  // Away or at night, with nothing else planned as a trip: the next open far goal that fits in the time.
+  // v2.0.0: far trips any time (the default), or only away / at night.
+  const farTripsAnyTime = () => S().farTrips !== 'away';
+  // Nothing for quests to do right now (no item to farm, no step, no turn-in): the far trips may go.
+  function questsIdleNow(q, from) {
+    const was = C.quiet;
+    C.quiet = true;
+    let r;
+    try {
+      r = planQuests(q, from);
+    } catch (e) {
+      r = { plan: null };
+    } finally {
+      C.quiet = was;
+    }
+    return !r.plan;
+  }
+  // Away or at night (or any time, once the quest work nearby is done): the next open far goal.
   function farGoalStep(q) {
     if (state.trip) return false;
     const left = farLeft();
-    if (!left) return false;
+    const any = farTripsAnyTime();
+    if (!left && !any) return false;
     const from = queueEndPos(q) || G.position();
+    let idle = null;
     for (const g of farGoals()) {
       if (!g.key || !g.x || !farGoalOpen(g)) continue;
       if (now() - (g.triedAt || 0) < 12 * 3600000) continue;
       const secs = from ? wayTime(from, g) : NaN;
-      if (isFinite(secs) && secs * 1000 > left + 1800000) {
+      if (!left) {
+        if (idle === null) idle = questsIdleNow(q, from);
+        if (!idle) {
+          logOnce('farwait' + g.id + utcDay(), g.name + ': the trip starts once the quest work nearby is done.');
+          return false;
+        }
+      } else if (isFinite(secs) && secs * 1000 > left + 1800000 && !any) {
         logOnce('farfit' + g.id, g.name + ': ' + fmtDur(Math.round(secs)) + ' away, more than the ' + fmtSpan(left) + ' you are away. It waits for a longer away time.');
         continue;
       }
       g.triedAt = now();
-      state.trip = { key: g.key, x: g.x, y: g.y, name: g.name + ' (' + locLabel(g.key) + ')', when: 'now', bank: G.cash() >= 1000, phase: 'wait', walks: 0, at: now(), goal: g.id };
-      log('Far trip while you are ' + (awayLeft() ? 'away' : 'asleep (night window)') + ': ' + g.name + ', ' + (isFinite(secs) ? fmtDur(Math.round(secs)) + ' away' : 'far away') + '.', 'good');
+      state.trip = { key: g.key, ekey: walkKey(g.key, g.name), x: g.x, y: g.y, name: g.name + ' (' + locLabel(g.key) + ')', when: 'now', bank: G.cash() >= 1000, phase: 'wait', walks: 0, at: now(), goal: g.id };
+      log('Far trip ' + (!left ? '(the quest work nearby is done)' : 'while you are ' + (awayLeft() ? 'away' : 'asleep (night window)')) + ': ' + g.name + ', ' + (isFinite(secs) ? fmtDur(Math.round(secs)) + ' away' : 'far away') + '.', 'good');
       return true;
     }
     return false;
@@ -5268,6 +6139,245 @@
     }
     return best;
   }
+  // ---- v2.1.0: settings that work against each other are put right by the bot (you: "a reasoning system, less
+  // settings, more defaults, hard to mess up"). Each fix is logged once with its reason; the numbers you choose
+  // within sensible ranges stay yours.
+  function reasonSettings() {
+    const s = S();
+    const fixes = [];
+    const set = (k, v, why) => {
+      if (s[k] === v) return;
+      fixes.push(k + ': ' + JSON.stringify(s[k]) + ' → ' + JSON.stringify(v) + ' (' + why + ')');
+      s[k] = v;
+    };
+    if (Number(s.stuckReloadMin) > 0 && Number(s.stuckReloadMin) < 10) set('stuckReloadMin', 10, 'under 10 minutes reloads the page while it is only waiting (a meeting, a duel, a long job)');
+    if (!(Number(s.hpSleepPct) >= 5)) set('hpSleepPct', 10, 'it never slept for HP');
+    if (Number(s.safeHpPct) < Number(s.hpSleepPct) + 10) set('safeHpPct', Number(s.hpSleepPct) + 20, 'dangerous jobs must stop before the HP sleep level, not after it');
+    if (s.useItems && !s.energyFirst) set('energyFirst', true, 'an energy item (your crafted food too) before walking to the hotel: less sleeping');
+    if (Number(s.wakeEnergyPct) > 90) set('wakeEnergyPct', 80, 'the last 10-20 % takes the longest to sleep back; smart wake gets you up sooner when there is work');
+    if (s.duelPlayers && Number(s.duelSafeCash) > 0 && Number(s.duelSafeCash) < playerDuelCashMax()) set('duelSafeCash', Math.max(1000, playerDuelCashMax() * 2), 'the walk home to bank came before you could carry what a duel allows');
+    if (s.duelRisk === 'hunt' && Number(s.duelHuntWalkMin) < 5) set('duelHuntWalkMin', 15, 'under 5 minutes no one is ever close enough');
+    if (Number(s.shamanMaxCost) > 0 && Number(s.shamanMaxCost) < 100) set('shamanMaxCost', 1500, 'not even one point fits under that');
+    if (!s.duelSession && (s.duelPlayers || s.duelNpc)) set('duelSession', true, 'the game won\'t change clothes while a duel is queued: duels need the queue empty and the duel set on first');
+    if (fixes.length) log('Settings check: ' + fixes.join('; ') + '.', 'warn');
+    return fixes;
+  }
+
+  // ---- v2.0.9: duels as their own task (you: "the jobs need to be fully cleared, duel set equipped, then duel").
+  // Game rules (the-west.net forum FAQ): clothes can't be changed while a duel is queued, nor when the change leaves a
+  // queued job under 0 labor points; the duel is fought in what you wear then. So a session: (1) something is due
+  // (saloon NPC duels while you are in or headed to a town, a player or bounty duel with someone to duel), (2) no new
+  // tasks until the queue is empty (nothing queued is touched; at most duelDrainMin), (3) the duel set on, (4) the
+  // saloon NPC duels (in a town, one after the other while HP and the daily count allow), (5) the player / bounty duel
+  // queued, nothing else until it is fought, (6) your normal clothes, back to work. duelGapMin between sessions.
+  const isDuelTask = (t) => /duel/.test(tType(t));
+  async function duelWants(q) {
+    const s = S();
+    const out = { npc: false, player: null };
+    const end = queueEndPos(q) || G.position();
+    const townThere = (!q.length && inTown()) || !!(end && townAt(end));
+    if (townThere && (s.duelNpc || s.dailyTasks)) out.npc = !!(await maybeDuelNpc({ check: true }));
+    // v2.1.0: quest fights to win ("Defeat X") in the duel set too
+    if ((townThere || !C.fightNeedTown) && fightTargets().some((t) => !t.lose)) out.fight = !!(await questFights({ check: true }));
+    C.duelPickOnly = true;
+    C.duelPicked = null;
+    try {
+      const qq = q.filter((t) => !isDuelTask(t)).slice(0, 0); // as if the queue were empty (it will be)
+      if ((await maybeBounty(qq)) || (await maybeDuelPlayer(qq))) out.player = C.duelPicked;
+    } finally {
+      C.duelPickOnly = false;
+    }
+    C.pduelWait = 0;
+    C.bountyWait = 0;
+    return out.npc || out.player || out.fight ? out : null;
+  }
+  async function endDuelSession(text, level) {
+    const ds = state.duelSess;
+    state.duelSess = null;
+    C.duelSessWait = now() + Math.max(10, Number(S().duelGapMin) || 60) * 60000;
+    if (ds && ds.dressed) {
+      state.dressed = true;
+      state.dressedJob = 0;
+      await dressDefault();
+      await wearQuestItems(); // v2.1.5: anything a quest wants worn goes back on right away
+    }
+    if (text) log(text, level);
+  }
+  async function duelStep(q) {
+    const s = S();
+    if (!s.duelSession || noDuels() || s.dryRun || s.duelRisk === 'off') {
+      if (state.duelSess) await endDuelSession('');
+      return false;
+    }
+    let ds = state.duelSess;
+    if (ds && now() - ds.at > (Math.max(30, Number(s.duelDrainMin) || 120) + 60) * 60000) {
+      await endDuelSession('Duel session given up (it took too long). Back to work; the next one in an hour.', 'warn');
+      return false;
+    }
+    if (!ds) {
+      if (now() < (C.duelSessWait || 0) || q.some(isDuelTask)) return false;
+      C.duelSessWait = now() + 5 * 60000;
+      const w = await duelWants(q);
+      if (!w) return false;
+      ds = state.duelSess = { at: now(), phase: 'drain', npc: !!w.npc, fight: !!w.fight, player: w.player || null, npcDone: 0, fightsDone: 0 };
+      const what = [w.fight ? 'quest fights' : '', w.npc ? 'saloon NPC duels' : '', w.player ? (w.player.kind === 'bounty' ? 'a bounty duel against ' : 'a duel against ') + w.player.name : ''].filter(Boolean).join(' and ');
+      log('Duel time: ' + what + '. No new tasks until the queue is done (nothing queued is touched); then the duel set goes on and the duels run, then back to work.', 'good');
+    }
+    if (ds.phase === 'drain') {
+      if (q.length) {
+        if (now() - ds.at > Math.max(30, Number(s.duelDrainMin) || 120) * 60000) {
+          await endDuelSession('Duel session skipped: the queue did not run empty in ' + (Number(s.duelDrainMin) || 120) + ' min. Back to work; the next try in an hour.', 'warn');
+          return false;
+        }
+        state.lastProgress = now();
+        setPlanText('Duel time: letting the queue run empty (' + q.length + ' task' + (q.length > 1 ? 's' : '') + ' left), then the duel set and the duels');
+        return true;
+      }
+      // The queue is empty: the duel set on (the game allows it now), checked piece by piece.
+      if (!state.defaultWear || !state.dressed) state.defaultWear = G.wearNow();
+      const w = setWear('duel') || {};
+      await wearSet('duel');
+      const missing = Object.keys(w).filter((slot) => Number(w[slot]) && !sameItem(G.wornId(slot), w[slot]) && slotFree(slot));
+      ds.dressed = true;
+      // v2.1.5: no weapon in hand at all (it would not go on, or none fits): no duels this time, rather than fists.
+      if (!G.wornId('right_arm') && Number(w.right_arm)) {
+        await endDuelSession('Duel session skipped: the duel weapon would not go on (' + G.itemName(w.right_arm) + '), and no weapon is in hand. Back in your normal clothes; the next try in an hour.', 'warn');
+        return false;
+      }
+      ds.phase = 'fight';
+      log('Duel set on' + (missing.length ? ' (' + missing.length + ' piece' + (missing.length > 1 ? 's' : '') + ' would not go on: ' + missing.join(', ') + ')' : '') + ', nothing queued.', missing.length ? 'warn' : 'good');
+    }
+    if (ds.phase === 'fight') {
+      // v2.1.0: quest fights to win first (each fought at once), in the duel set.
+      if (ds.fight) {
+        for (let i = 0; i < 5; i++) {
+          if (!(await questFights({ session: true }))) break;
+          ds.fightsDone++;
+        }
+      }
+      // Saloon NPC duels, one after the other (each is fought at once, no task).
+      if (ds.npc && inTown()) {
+        for (let i = 0; i < 10; i++) {
+          if (!(await maybeDuelNpc({ session: true }))) break;
+          ds.npcDone++;
+        }
+      }
+      // A player or bounty duel: queued now, with the duel set on; nothing else until it is fought.
+      if (ds.player) {
+        C.pduelWait = 0;
+        C.bountyWait = 0;
+        const qq = G.queue();
+        const ok = ds.player.kind === 'bounty' ? (await maybeBounty(qq)) || (await maybeDuelPlayer(qq)) : await maybeDuelPlayer(qq);
+        if (ok) {
+          ds.phase = 'wait';
+          ds.queuedAt = now();
+          return true;
+        }
+      }
+      const did = [ds.fightsDone ? ds.fightsDone + ' quest fight' + (ds.fightsDone > 1 ? 's' : '') : '', ds.npcDone ? ds.npcDone + ' saloon NPC duel' + (ds.npcDone > 1 ? 's' : '') : ''].filter(Boolean).join(', ');
+      await endDuelSession(did ? 'Duel session done: ' + did + '. Back to work.' : 'Duel session: no one worth a duel right now. Back to work.');
+      return false;
+    }
+    if (ds.phase === 'wait') {
+      if (G.queue().some(isDuelTask) && now() - (ds.queuedAt || ds.at) < 2 * 3600000) {
+        state.lastProgress = now();
+        setPlanText('Duel queued (duel set on): nothing else until it is fought');
+        return true;
+      }
+      await endDuelSession('Duel session done' + (ds.npcDone ? ' (' + ds.npcDone + ' saloon NPC duel' + (ds.npcDone > 1 ? 's' : '') + ' too)' : '') + '. Back in your normal clothes, back to work.');
+      return false;
+    }
+    return false;
+  }
+
+  // v2.1.2: giver keys for far places, from tw-db.info (its giver pictures are named by the game's giver keys, e.g.
+  // "grandpa" for Waupee's grandfather, seen live). Used when the minimap number is not a giver the game knows
+  // (live: "trying to get unknown quest employer id").
+  const PLACE_GIVERS = { 'little eagle': 'tiny_eagle', 'the sword master': 'tiny_eagle', 'old fort': 'tomato', 'corn field': 'corn', 'camp of the irkatchi': 'irkatchen', "chivington's farm": 'chivington', 'burham city': 'breagon', "waupee's grandfather": 'grandpa', "waupee's indian village": 'grandpa', 'thomas herson': 'thomas3', 'charlie siringo': 'siringo', 'george curry': 'curry' };
+  const isUnknownEmployer = (r) => !!r && !!r.error && /unknown quest employer|quest employer id/i.test(errText(r));
+  function placeGiver(name) {
+    const n = strip(String(name || '')).toLowerCase().replace(/\s*\(.*$/, '').trim();
+    return PLACE_GIVERS[n] || '';
+  }
+  // v2.1.0: the key to walk to a minimap quest location with: the giver's own key from its reply, else (v2.1.2) a
+  // known giver for that place, else the number.
+  function walkKey(key, name) {
+    const li = state.locInfo && state.locInfo[key];
+    if (li && li.ekey) return String(li.ekey);
+    const g = placeGiver(name) || placeGiver(li && li.name);
+    return String(g || key);
+  }
+  // v2.0.5: the doable job whose map spot is closest to a place (its shortest run), for walking there "via" a job.
+  function spotNear(pt) {
+    if (!C.jobs || !pt) return null;
+    let best = null;
+    for (const j of Object.values(C.jobs.byId)) {
+      if (!j.doable || isBlacklisted(j.id) || !j.durs.length) continue;
+      const sp = nearestSpot(j, pt);
+      if (!sp || (best && sp.dist >= best.dist)) continue;
+      const d = j.durs.slice().sort((a, b) => a.duration - b.duration)[0];
+      if (!d || !(d.cost >= 0)) continue;
+      best = { jobId: j.id, x: sp.x, y: sp.y, dist: sp.dist, secs: sp.secs, duration: d.duration, durKey: d.key, cost: d.cost };
+    }
+    return best;
+  }
+  // v2.0.5: the walk target types the game's own code queues walks with (other than towns, forts and quest givers),
+  // read once per page from its code: tried when a walk to a quest location is dropped.
+  function walkTypesFromCode() {
+    if (C.walkTypes) return C.walkTypes;
+    const out = [];
+    try {
+      for (const hit of findGameCode(/new TaskWalk\(/, 12)) {
+        const re = /new TaskWalk\(([^()]{0,120})\)/g;
+        let m;
+        while ((m = re.exec(hit))) {
+          const lit = m[1].match(/["']([a-z_]{3,20})["']/i);
+          if (lit && !/^(town|fort|questgiver)$/i.test(lit[1]) && out.indexOf(lit[1]) < 0) out.push(lit[1]);
+        }
+      }
+    } catch (e) {
+      /* none known */
+    }
+    C.walkTypes = out;
+    state.walkTypes = out;
+    return out;
+  }
+  // v2.0.5: the game's replies to task requests (adding a walk, a job...): the last refusal, for the log.
+  function watchTasks() {
+    if (typeof Ajax === 'undefined' || !Ajax) return false;
+    let n = 0;
+    for (const name of ['remoteCall', 'remoteCallMode']) {
+      const orig = Ajax[name];
+      if (typeof orig !== 'function' || wrappedBy(orig, '__twafTk')) continue;
+      const w = function (win, action, params, cb) {
+        try {
+          if (/^task/.test(String(win)) && typeof cb === 'function') {
+            const args = Array.prototype.slice.call(arguments);
+            args[3] = function (resp) {
+              try {
+                const r = resp && typeof resp === 'object' ? resp : null;
+                const bad = r && (r.error || (r.msg && typeof r.msg === 'object' && r.msg.error));
+                if (bad) C.taskErr = { at: now(), msg: strip(errText(r)).slice(0, 160) };
+                else if (r && Array.isArray(r.errors) && r.errors.length) C.taskErr = { at: now(), msg: strip(String(r.errors[0])).slice(0, 160) };
+              } catch (e) {
+                /* never in the game's way */
+              }
+              return cb.apply(this, arguments);
+            };
+            return orig.apply(this, args);
+          }
+        } catch (e) {
+          /* pass it on as it was */
+        }
+        return orig.apply(this, arguments);
+      };
+      w.__twafTk = true;
+      w.__orig = orig;
+      Ajax[name] = w;
+      n++;
+    }
+    return n > 0;
+  }
   // One trip action per check. Returns true when the trip took this check (no other work is planned then).
   async function tripStep(q) {
     const t = state.trip;
@@ -5283,8 +6393,12 @@
       log('Trip to ' + t.name + ' starts now' + (t.when === 'now' ? '' : fitsAway ? ' (away mode)' : ' (the automation bonus has ended)') + (t.phase === 'home' ? ': home first, to bank everything.' : '.'), 'good');
     }
     const town = G.homeTown();
-    const same = (a, b) => !!a && !!b && Number(a.x) === Number(b.x) && Number(a.y) === Number(b.y);
-    const walkTo = (pt) => q.some((x) => tType(x) === 'walk' && same(tPos(x), pt));
+    // v2.0.0: near, not exactly on the spot (the walk ends next to the map icon); the walk this trip queued counts
+    // while it is in the queue (its coordinates may not be the location's). Live, 1.9.8 queued a 9 min walk, did
+    // not find it 6 s later and gave the trip up ("the walk did not get there twice").
+    const same = (a, b) => nearPos(a, b);
+    const walkTo = (pt) => q.some((x) => isWalkTask(x) && same(tPos(x), pt));
+    const ourWalk = () => !!t.walkAt && now() - t.walkAt < ((Number(t.walkSecs) || 0) + 1800) * 1000 && q.some((x) => isWalkTask(x) || (!!t.walkQ && tQueueId(x) === t.walkQ));
     if (t.phase === 'home') {
       if (!town) t.phase = 'go';
       else if (G.inHomeTown() && !q.length) {
@@ -5326,10 +6440,11 @@
         if (t.goal !== 'sword') goal.doneAt = now(); // the sword master stays open while a quest still names him
       }
       endTrip();
-      if (t.key && now() - ((state.atGiverDone || {})[t.key] || 0) > 20 * 60000) await atGiver({ key: t.key, x: t.x, y: t.y, name: t.name });
+      const gk = t.ekey || walkKey(t.key, t.name); // v2.1.2: the giver's key, not the minimap number
+      if (gk && now() - ((state.atGiverDone || {})[gk] || 0) > 20 * 60000) await atGiver({ key: gk, x: t.x, y: t.y, name: t.name });
       return true;
     }
-    if (walkTo(t) || (t.viaTown && walkTo(t.viaTown))) {
+    if (walkTo(t) || (t.viaTown && walkTo(t.viaTown)) || ourWalk()) {
       setPlanText('Trip: on the way to ' + t.name);
       return true;
     }
@@ -5340,6 +6455,12 @@
     }
     if (q.length >= queueSlots()) {
       setPlanText('Trip to ' + t.name + ': the walk comes once a slot is free');
+      return true;
+    }
+    // v2.0.4: a duel close by first (a bounty, then a player), so a long trip duels along the way: where it starts and
+    // at every stop before the next leg. Same rules, safety and daily limits as always.
+    if (!S().dryRun && !noDuels() && (S().duelSession ? await duelStep(q) : (await maybeBounty(q)) || (await maybeDuelPlayer(q)))) {
+      setPlanText('Trip to ' + t.name + ': a duel on the way first');
       return true;
     }
     // Jobs that lie on the way first (quest items, materials, XP; up to wayWorkMin minutes).
@@ -5354,21 +6475,71 @@
       logOnce('dry', '[dry run] trip: would walk to ' + t.name);
       return true;
     }
+    // v2.0.5: the job next to the place (queued when the game dropped the walk) runs first; the walk follows it.
+    if (t.viaJob && q.some((x) => tType(x) === 'job' && same(tPos(x), t.viaJob))) {
+      setPlanText('Trip: on the way to ' + t.name + ' (via ' + t.viaJob.name + ')');
+      return true;
+    }
+    // v2.0.5: the walk we queued left the queue without getting there: the game dropped it (live: 6 s after queueing,
+    // twice, for the sword master and the Master Field Cook). What the game said, then the way round it: a job right
+    // next to the place (jobs always walk), then the walk from there, then the walk types the game's own code uses.
+    if ((t.walks || 0) >= 1 && t.walkAt) {
+      const said = C.taskErr && C.taskErr.at >= t.walkAt - 2000 ? C.taskErr.msg : '';
+      if (said) t.said = said;
+      if (!t.viaJob) {
+        const sp = spotNear(t);
+        if (sp && isFinite(sp.secs) && sp.secs <= 20 * 60 && G.energy() >= sp.cost) {
+          t.viaJob = { x: sp.x, y: sp.y, name: G.jobName(sp.jobId) };
+          log('Trip to ' + t.name + ': the game dropped the walk' + (said ? ' ("' + said + '")' : '') + '. Going via ' + t.viaJob.name + ', the job next to it (' + fmtDur(Math.round(sp.secs)) + ' from it), then the last bit.', 'warn');
+          const ok = await addJob({ kind: 'job', jobId: sp.jobId, x: sp.x, y: sp.y, duration: sp.duration, durKey: sp.durKey, cost: sp.cost, why: G.jobName(sp.jobId) + ' ' + fmtDur(sp.duration) + ' (next to ' + t.name + ')' });
+          if (ok === true) return true;
+        }
+      }
+    }
     if ((t.walks || 0) >= 2) {
-      log('Trip to ' + t.name + ': the walk did not get there twice. Stopping the trip; walk there yourself.', 'warn');
+      // Walk types the game's own code uses (learned from its code), once each, before giving up.
+      const alt = walkTypesFromCode().filter((w) => (t.altTried || []).indexOf(w) < 0);
+      if (alt.length) {
+        t.altTried = (t.altTried || []).concat([alt[0]]);
+        let ok2 = false;
+        try {
+          ok2 = await queueTask(new TaskWalk(t.ekey || walkKey(t.key, t.name), alt[0], t.x, t.y));
+        } catch (e) {
+          ok2 = false;
+        }
+        if (ok2) {
+          t.walkAt = now();
+          t.walkQ = tQueueId(G.queue().slice(-1)[0]);
+          log('Trip to ' + t.name + ': trying the walk the way the game\'s own "' + alt[0] + '" walk does it.');
+          return true;
+        }
+      }
+      const here = G.position();
+      const left = here ? wayTime(here, t) : NaN;
+      log('Trip to ' + t.name + ': the game would not walk there' + (t.said ? ' (it said: "' + t.said + '")' : '') + (isFinite(left) ? '; you are ' + fmtDur(Math.round(left)) + ' from it' : '') + '. Walk the last bit yourself (minimap → the quest location → walk); on arrival the bot turns in and accepts there.', 'warn');
+      G.message('TW AutoFarm: walk to ' + t.name + ' yourself, the game would not let the bot walk there.', 'hint');
       endTrip();
       return true;
     }
     t.walks = (t.walks || 0) + 1;
     let ok = false;
     try {
-      ok = await queueTask(new TaskWalk(t.key, 'questgiver', t.x, t.y));
+      // v2.1.0: the giver's own key (the minimap number was refused); the number only when no key is known
+      const wk = t.ekey || walkKey(t.key, t.name);
+      if (wk !== String(t.key)) t.ekey = wk;
+      ok = await queueTask(new TaskWalk(wk, 'questgiver', t.x, t.y));
     } catch (e) {
       ok = false;
     }
     if (ok) {
       state.wayTrip = null;
-      log('Trip: walking to ' + t.name + ' (' + fmtDur(Math.round(wayTime(queueEndPos(G.queue().slice(0, -1)) || G.position() || t, t))) + ').');
+      const qq = G.queue();
+      const added = qq[qq.length - 1];
+      t.walkAt = now();
+      t.walkSecs = wayTime(queueEndPos(qq.slice(0, -1)) || G.position() || t, t);
+      t.walkQ = added ? tQueueId(added) : 0;
+      t.walkSig = added ? taskSig(added) : '';
+      log('Trip: walking to ' + t.name + ' (' + fmtDur(Math.round(t.walkSecs)) + ').');
       return true;
     }
     // The game would not walk to that spot: the nearest town instead.
@@ -5390,11 +6561,112 @@
     return true;
   }
 
+  // ---------------------------------------------------------------- v2.0.0: quest fights
+  // Quest steps "Defeat Henchman" / "Lose against Billy the blind eagle": the NPC is looked up in the saloon's duel
+  // list and fought (in the duel set; for a loss in your normal clothes), at most one every 10 minutes, with HP high
+  // enough. A fight that went the wrong way waits 2 hours. Never on a character that doesn't duel.
+  const questFightsOn = () => !noDuels() && !!S().questFights && !S().dryRun;
+  function fightTargets() {
+    const out = [];
+    for (const quest of (C.quests && C.quests.list) || []) {
+      if (state.excludedQuests && state.excludedQuests[quest.id]) continue;
+      for (const r of quest.reqs || []) {
+        if (r.solved) continue;
+        const m = String(r.info || '').match(/^(defeat|lose against)\s+(.+?)\.?$/i);
+        if (m) out.push({ quest, name: strip(m[2]), lose: /^lose/i.test(m[1]), key: quest.id + ':' + strip(m[2]).toLowerCase() });
+      }
+    }
+    return out;
+  }
+  async function questFights(opt) {
+    opt = opt || {};
+    const s = S();
+    if (!questFightsOn() || (!opt.session && !opt.check && now() < (C.fightWait || 0))) return false;
+    // v2.1.0: fights to win go in a duel session (queue empty, duel set on); a loss the quest wants goes as before
+    // (your normal clothes). With sessions off, both go here as before.
+    const inSess = !!S().duelSession;
+    const targets = fightTargets().filter((t) => (opt.session || opt.check ? !t.lose : !inSess || t.lose));
+    if (!targets.length) return false;
+    if (!opt.session && !opt.check) C.fightWait = now() + 10 * 60000;
+    if (C.fightNeedTown && !inTown()) return false;
+    const minHp = Math.max(50, Number(s.duelMinHpPct) || 80);
+    if (pct(G.health(), G.maxHealth()) < minHp) {
+      if (!(await useBar('hp', Math.ceil((minHp / 100) * G.maxHealth()), 'HP for a quest fight')) || pct(G.health(), G.maxHealth()) < minHp) return false;
+    }
+    let data;
+    try {
+      data = await ajax('call', 'duel', 'get_data', {});
+    } catch (e) {
+      data = { error: true, msg: e.message };
+    }
+    if (!data || data.error) {
+      C.fightWait = now() + 3600000;
+      logOnce('fighterr' + utcDay(), 'Quest fights: could not read the duel list (' + errText(data) + ').', 'warn');
+      return false;
+    }
+    const list = (data.npcs && data.npcs.npcs) || [];
+    const delayS = Number(data.npcs && data.npcs.arrival_delay) || 0;
+    C.fightList = { at: now(), names: list.map((n) => strip(n.npc_name || '')).slice(0, 25) };
+    if (!state.fightPause || typeof state.fightPause !== 'object') state.fightPause = {};
+    for (const t of targets) {
+      if (now() < (state.fightPause[t.key] || 0)) continue;
+      const want = t.name.toLowerCase().replace(/^the\s+/, '');
+      const npc = list.find((n) => {
+        const nm = strip(n.npc_name || '').toLowerCase();
+        return !!nm && (nm === want || nm.indexOf(want) >= 0 || want.indexOf(nm) >= 0);
+      });
+      if (!npc) {
+        logOnce('fightnone' + t.key + utcDay(), 'Quest "' + t.quest.title + '": ' + t.name + " isn't in the saloon's duel list " + (inTown() ? 'here' : '(not in a town right now)') + ': looked again every 10 minutes.', 'warn');
+        continue;
+      }
+      if (delayS - (Number(npc.arrival_delta) || 0) > 0) continue; // not there yet
+      if (opt.check) return true; // v2.1.0: a duel session asks whether one can be fought
+      const dressed = !opt.session && !t.lose && (await wearSet('duel')) > 0;
+      let r;
+      try {
+        r = await ajax('call', 'duel', 'duel_npc', { duelnpc_id: Number(npc.duelnpc_id) });
+      } catch (e) {
+        r = { error: true, msg: e.message };
+      }
+      const undress = async () => {
+        if (!dressed) return;
+        state.dressed = true;
+        state.dressedJob = 0;
+        await dressDefault();
+      };
+      if (!r || r.error) {
+        const why = errText(r);
+        if (/town|city|stadt|saloon/i.test(why)) C.fightNeedTown = true;
+        state.fightPause[t.key] = now() + 3600000;
+        log('Quest fight against ' + t.name + ': ' + why + (C.fightNeedTown ? ' (quest fights wait until you stand in a town)' : '') + '.', 'warn');
+        await undress();
+        return false;
+      }
+      try {
+        if (r.health != null && typeof Character.setHealth === 'function') Character.setHealth(Number(r.health));
+        if (r.energy != null && typeof Character.setEnergy === 'function') Character.setEnergy(Number(r.energy));
+      } catch (e) {
+        /* the top bar catches up */
+      }
+      await undress();
+      const lost = !!r.attacker_died || /\blost\b|verloren|you were defeated|have been defeated/i.test(strip(r.data && r.data.duelResult));
+      const ok = t.lose ? lost : !lost;
+      state.fightPause[t.key] = now() + (ok ? 30 * 60000 : 2 * 3600000); // done: not again before the quest log shows it
+      log('Quest fight for "' + t.quest.title + '": ' + (lost ? 'lost against ' : 'beat ') + t.name + (ok ? (t.lose ? ' (the quest wanted a loss).' : '.') : t.lose ? ': the quest wants a loss, trying again in 2 hours.' : ': trying again in 2 hours.'), ok ? 'good' : 'warn');
+      noteExtra('fights', (lost ? 'Lost to ' : 'Beat ') + t.name + ' ("' + t.quest.title + '")');
+      if (ok && C.quests) C.quests.at = 0;
+      return true;
+    }
+    return false;
+  }
+
   // ---------------------------------------------------------------- NPC duels (experimental, off by default)
   // In a town, with HP to spare: fight one saloon NPC at most every 2 minutes, the lowest level that is ready, in
   // the duel set. A lost duel stops them for 6 hours. Never players.
-  async function maybeDuelNpc() {
+  async function maybeDuelNpc(opt) {
+    opt = opt || {};
     const s = S();
+    if (noDuels()) return false;
     // v1.9.2: the daily order "3 NPC duels" (a bond): with NPC duels off, still 3 a day (same safety checks).
     const forDaily = !s.duelNpc && s.dailyTasks;
     if ((!s.duelNpc && !forDaily) || s.duelRisk === 'off' || s.dryRun || !inTown()) return false;
@@ -5404,9 +6676,12 @@
       d.day = today;
       d.n = 0;
     }
-    if (d.n >= (forDaily ? 3 : Number(s.duelNpcPerDay) || 0) || now() < (d.pauseUntil || 0) || now() < (C.duelWait || 0)) return false;
+    if (d.n >= (forDaily ? 3 : Number(s.duelNpcPerDay) || 0) || now() < (d.pauseUntil || 0) || (!opt.session && now() < (C.duelWait || 0))) return false;
     if (pct(G.health(), G.maxHealth()) < (Number(s.duelMinHpPct) || 0)) return false;
-    C.duelWait = now() + 2 * 60000;
+    // v2.0.9: the first duelNpcMin a day only need the win chance; after them the energy share (v2.0.7) counts too
+    const underMin = d.n < Math.max(0, Number(s.duelNpcMin) || 0);
+    if (!forDaily && !underMin && !duelEnergyOk('npc')) return false; // v2.0.7 (the 3 daily-order duels don't count)
+    if (!opt.check) C.duelWait = now() + 2 * 60000;
     let data;
     try {
       data = await ajax('call', 'duel', 'get_data', {});
@@ -5426,12 +6701,13 @@
     // Risk vs reward (Level up tab): the NPC whose duel pays the most XP per energy among those worth it.
     const judged = ready.map((n) => ({ n, j: judgeDuel('npc', G.level() - (Number(n.npc_level) || 0)) }));
     C.npcScan = { at: now(), list: judged.slice(0, 8).map((x) => ({ name: strip(x.n.npc_name || '?'), lv: Number(x.n.npc_level) || 0, j: x.j })) };
-    const best = judged.filter((x) => x.j.ok).sort((p, q) => q.j.perE - p.j.perE)[0];
+    const best = judged.filter((x) => x.j.ok || ((underMin || forDaily) && x.j.p >= riskOf().pMin)).sort((p, q) => q.j.perE - p.j.perE)[0];
     if (!best) return false;
+    if (opt.check) return true; // v2.0.9: a duel session asks whether one is worth it (no fight now)
     const npc = best.n;
     const e0 = G.energy();
     const xp0 = G.xp();
-    const dressedDuel = (await wearSet('duel')) > 0;
+    const dressedDuel = opt.session ? false : (await wearSet('duel')) > 0; // v2.0.9: a session has the set on already
     let r;
     try {
       r = await ajax('call', 'duel', 'duel_npc', { duelnpc_id: Number(npc.duelnpc_id) });
@@ -5464,7 +6740,7 @@
       /* the top bar catches up on the next reload */
     }
     rep.duels.xp += xp;
-    noteDuel({ kind: 'npc', name: strip(npc.npc_name || '?'), delta: G.level() - (Number(npc.npc_level) || 0), opp: Number(npc.npc_level) || 0, won: !lost, xp: lost ? 0 : xp, energy: r.energy != null ? Math.max(0, e0 - Number(r.energy)) : 0, p: best.j.p });
+    noteDuel({ kind: 'npc', name: strip(npc.npc_name || '?'), delta: G.level() - (Number(npc.npc_level) || 0), opp: Number(npc.npc_level) || 0, won: !lost, xp: lost ? 0 : xp, energy: r.energy != null ? Math.max(0, e0 - Number(r.energy)) : 0, p: best.j.p, daily: forDaily || undefined });
     const pauseH = lost ? duelLossPause('npc') : 0;
     if (dressedDuel) {
       state.dressed = true;
@@ -5482,7 +6758,7 @@
   const RISK = {
     off: { label: 'Off', pMin: 2, ratio: 99, lossW: 9, pauseH: 24, pd: 0, nd: 0 },
     safe: { label: 'Safe', pMin: 0.8, ratio: 1.3, lossW: 2, pauseH: 12, pd: 3, nd: 5 },
-    balanced: { label: 'Balanced', pMin: 0.65, ratio: 1.0, lossW: 1, pauseH: 6, pd: 6, nd: 10 },
+    balanced: { label: 'Balanced', pMin: 0.65, ratio: 1.0, lossW: 1, pauseH: 6, pd: 3, nd: 10 }, // v2.0.9: 3 player duels a day (you)
     bold: { label: 'Bold', pMin: 0.5, ratio: 0.7, lossW: 0.5, pauseH: 2, pd: 10, nd: 20 },
     hunt: { label: 'Hunt', pMin: 0.7, ratio: 0, lossW: 1, pauseH: 1, pd: 30, nd: 20 },
   };
@@ -5500,6 +6776,32 @@
     const h = duelHist();
     h.push(Object.assign({ at: now() }, e));
     if (h.length > 80) h.splice(0, h.length - 80);
+  }
+  // ---- v2.0.7: the day's energy between duels and everything else (you: "balance out health and energy"). Max energy
+  // is 100 whatever your skills, so what balances it is how it is spent: duels (players, bounties, saloon NPCs) may
+  // use at most duelEnergyPct % of the energy spent today (jobs, construction, duels). Quest fights and the 3
+  // daily-order NPC duels don't count. Energy for jobs is counted as they finish (yours too), duels as they end.
+  function duelEnergyToday() {
+    const t = today();
+    let e = 0;
+    for (const d of duelHist()) {
+      if (!d.at || d.daily || localDate(new Date(d.at)) !== t) continue;
+      e += Number(d.energy) > 0 ? Number(d.energy) : duelPayoff(d.kind === 'npc' ? 'npc' : 'player').energy;
+    }
+    return Math.round(e);
+  }
+  const workEnergyToday = () => Number(dayCount('ework').n) || 0;
+  function duelEnergyOk(kind) {
+    const cap = Math.max(0, Math.min(100, Number(S().duelEnergyPct) || 0));
+    if (!cap || cap >= 100) return true;
+    const duels = duelEnergyToday();
+    const work = workEnergyToday();
+    const next = Math.max(1, Math.round(duelPayoff(kind).energy));
+    // Against at least one full energy bar: early in the day duels may use their share of it before any job ran.
+    const base = Math.max(duels + work + next, G.maxEnergy() || 100);
+    if ((duels + next) * 100 <= cap * base) return true;
+    logOnce('duelbudget', 'Duels wait: they used ' + duels + ' of the ' + (duels + work) + ' energy spent today, and the next one (~' + next + ') would pass the ' + cap + ' % for duels (Duels tab). Jobs and quests get the energy first; duels go on as they catch up.');
+    return false;
   }
   // Win chance: a guess from the level gap (duel level for players, level for saloon NPCs), the opponent's class and
   // your HP, mixed with what really happened in your duels at about the same gap (3 duels weigh as much as the guess).
@@ -5745,7 +7047,7 @@
     setDuelRisk(risk || (s.duelRisk && s.duelRisk !== 'off' && RISK[s.duelRisk] ? s.duelRisk : 'balanced'));
     C.planWait = 0;
     UI.plan = null;
-    log('Level up mode on' + (lu.until ? ' until ' + fmtWhen(lu.until) : ' until you stop it') + ': XP jobs, best clothes per job, energy items before sleeping, duels ' + RISK[riskKey()].label.toLowerCase() + '. The jobs already queued finish first.', 'good');
+    log('Level up mode on' + (lu.until ? ' until ' + fmtWhen(lu.until) : ' until you stop it') + ': XP jobs, best clothes per job, energy items before sleeping, ' + (noDuels() ? 'no duels (this character doesn\'t duel)' : 'duels ' + RISK[riskKey()].label.toLowerCase()) + '. The jobs already queued finish first.', 'good');
     save();
   }
   function stopLevelUp(why) {
@@ -5856,8 +7158,11 @@
     return { list: rankOpponents((r.oplist && r.oplist.pclist) || [], mine, false) };
   }
   // Opponents you may duel (not you, your town or alliance; within the duel-level margin), each judged.
-  function rankOpponents(pclist, mine, buff) {
+  function rankOpponents(pclist, mine, buff, opt) {
     const s = S();
+    opt = opt || {};
+    const walkMax = opt.walk || duelWalkSecs();
+    const margin = opt.margin != null ? opt.margin : Number(s.duelLevelMargin) || 0;
     const home = G.homeTown();
     const myAlliance = Number(Character.allianceId || (Character.homeTown && Character.homeTown.alliance_id)) || 0;
     const out = [];
@@ -5867,23 +7172,361 @@
       if (home && strip(p.town_name || '') === home.name) continue;
       if (myAlliance && Number(p.alliance_id) === myAlliance) continue;
       const delta = mine - dl;
-      if (delta < (Number(s.duelLevelMargin) || 0)) continue;
+      if (delta < margin) continue;
       const cls = p.class || p.charclass || p.char_class || '';
       // The walk, when the list says it (seconds): over your limit = not this one.
       const way = Number(p.way_time != null ? p.way_time : p.distance != null ? p.distance : NaN);
-      if (way > 0 && way > duelWalkSecs() * 1.05) continue;
+      if (way > 0 && way > walkMax * 1.05) continue;
       // v1.9.6: someone who beat you lately is left alone; someone you beat counts as easier; bounties pay extra.
       const name = strip(p.player_name || '?');
       const rec = oppRecord(name);
       if (rec.lastLoss && now() - rec.lastLoss < Math.max(0, Number(s.duelAvoidDays) || 0) * 86400000) continue;
-      const bounty = oppBounty(p);
+      const bounty = oppBounty(p) || wantedBounty(p); // v1.9.8: the Sheriff's wanted list too
       const j = judgeDuel('player', delta, { cls, buff, rec, bounty });
       out.push({ id: Number(p.player_id), name, dl, delta, cls, way: way > 0 ? way : 0, j, bounty, rec });
     }
     if (pclist.length && pclist[0] && typeof pclist[0] === 'object') C.opKeys = Object.keys(pclist[0]).slice(0, 40); // diagnostics: what the list carries
     out.sort((a, b) => (b.j.ok - a.j.ok) || b.j.perE - a.j.perE);
-    C.duelScan = { at: now(), mine, list: out.slice(0, 10), bounties: out.filter((o) => o.bounty > 0).length };
+    if (!opt.noScan) C.duelScan = { at: now(), mine, list: out.slice(0, 10), bounties: out.filter((o) => o.bounty > 0).length };
     return out;
+  }
+
+  // ---------------------------------------------------------------- v1.9.8: bounty hunting
+  // Players with a bounty on them (the Sheriff's wanted list) are dueled when the duel search finds them within the
+  // bounty walk and the win chance is high enough: a won duel pays the bounty on top of the duel. Same safety as player
+  // duels (cash banked, HP, never your town or alliance, a loss pauses duels). The wanted-list request is learned from
+  // the game: your own look at the Sheriff's bounties, or the game's code; else a few likely requests are tried a day.
+  const BOUNTY_WIN = /sheriff|bount|wanted|kopfgeld/i;
+  const W_ID = ['player_id', 'playerid', 'playerId', 'wanted_id', 'wanted_player_id', 'target_id', 'victim_id', 'pid'];
+  const W_NAME = ['player_name', 'playername', 'playerName', 'wanted_name', 'target_name', 'victim_name', 'name'];
+  const W_MONEY = ['bounty', 'bounty_money', 'bountyMoney', 'reward', 'headmoney', 'money', 'amount', 'sum', 'total', 'price', 'value'];
+  const moneyOf = (v) => (typeof v === 'number' ? v : typeof v === 'string' && /^\s*\$?\s*[\d.,]+\s*$/.test(v) ? Number(v.replace(/[^\d]/g, '')) : 0);
+  // Every player with a bounty in a reply, whatever its shape: {player id or name, an amount}. Several posters on one
+  // player add up.
+  function parseWanted(resp) {
+    const by = {};
+    const walk = (o, d) => {
+      if (!o || typeof o !== 'object' || d > 7) return;
+      if (!Array.isArray(o)) {
+        const idK = W_ID.find((k) => Number(o[k]) > 0);
+        const nmK = W_NAME.find((k) => typeof o[k] === 'string' && strip(o[k]));
+        const mK = W_MONEY.find((k) => moneyOf(o[k]) > 0);
+        const playerish = idK || (nmK && nmK !== 'name') || Object.keys(o).some((k) => /player|wanted|duel/i.test(k));
+        if ((idK || nmK) && mK && playerish) {
+          const id = idK ? Number(o[idK]) : 0;
+          const name = nmK ? strip(o[nmK]) : '';
+          const key = id ? 'i' + id : 'n' + name.toLowerCase();
+          const x = by[key] || (by[key] = { id, name, bounty: 0, posters: 0, dl: 0, town: '' });
+          x.bounty += moneyOf(o[mK]);
+          x.posters++;
+          x.dl = x.dl || Number(o.duellevel || o.duel_level || o.duelLevel) || 0;
+          x.town = x.town || strip(o.town_name || o.townname || '');
+          if (!x.name && name) x.name = name;
+          return;
+        }
+      }
+      for (const k of Object.keys(o)) walk(o[k], d + 1);
+    };
+    walk(resp, 0);
+    return Object.values(by).filter((x) => x.bounty > 0).sort((a, b) => b.bounty - a.bounty);
+  }
+  // A reply that is the wanted list even with no one on it (the keys say bounty / wanted).
+  const hasBountyWord = (r) => {
+    let t = '';
+    try {
+      t = JSON.stringify(r).slice(0, 20000);
+    } catch (e) {
+      t = '';
+    }
+    return /"[^"]*(bount|wanted|kopfgeld)[^"]*"\s*:/i.test(t);
+  };
+  function wantedList() {
+    const w = state.wanted;
+    return w && Array.isArray(w.list) ? w.list : [];
+  }
+  function wantedOf(p) {
+    const list = wantedList();
+    if (!list.length || !p) return null;
+    const id = Number(p.player_id || p.id) || 0;
+    const nm = strip(p.player_name || p.name || '').toLowerCase();
+    return list.find((w) => (id && w.id === id) || (nm && w.name && w.name.toLowerCase() === nm)) || null;
+  }
+  const wantedBounty = (p) => {
+    const w = wantedOf(p);
+    return w ? w.bounty : 0;
+  };
+  function noteWantedRaw(t, r) {
+    let sample = '';
+    try {
+      sample = JSON.stringify(r).slice(0, 1500);
+    } catch (e) {
+      sample = String(r).slice(0, 300);
+    }
+    state.wantedRaw = { at: now(), req: t.fn + ' ' + t.win + '/' + t.action, sample };
+  }
+  // The requests the game's own code makes to a sheriff / bounty window.
+  function bountyFromCode() {
+    const out = [];
+    const seen = new Set();
+    const fnSrc = (f) => {
+      try {
+        return Function.prototype.toString.call(f);
+      } catch (e) {
+        return '';
+      }
+    };
+    const scanSrc = (src) => {
+      const re = /(remoteCallMode|remoteCall|Ajax\.get)\(\s*(['"])([^'"]*)\2\s*,\s*(['"])([^'"]*)\4/g;
+      let m;
+      while ((m = re.exec(src)) && out.length < 8) {
+        if (!BOUNTY_WIN.test(m[3])) continue;
+        const fn = m[1] === 'remoteCallMode' ? 'mode' : m[1] === 'remoteCall' ? 'call' : 'get';
+        const key = fn + ' ' + m[3] + ' ' + m[5];
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ fn, win: m[3], action: m[5], by: 'code' });
+      }
+    };
+    const scanObj = (v) => {
+      if (!v) return;
+      if (typeof v === 'function') scanSrc(fnSrc(v));
+      for (const o of [v, v.prototype]) {
+        if (!o || (typeof o !== 'object' && typeof o !== 'function')) continue;
+        let ks = [];
+        try {
+          ks = Object.getOwnPropertyNames(o).slice(0, 200);
+        } catch (e) {
+          ks = [];
+        }
+        for (const k of ks) {
+          let f;
+          try {
+            f = o[k];
+          } catch (e) {
+            continue;
+          }
+          if (typeof f === 'function' && k !== 'constructor') scanSrc(fnSrc(f));
+        }
+      }
+    };
+    const roots = [];
+    try {
+      Object.keys(window).filter((k) => /sheriff|bount|wanted/i.test(k)).forEach((k) => roots.push(window[k]));
+    } catch (e) {
+      /* none */
+    }
+    try {
+      const ww = window.west && window.west.window;
+      if (ww) Object.keys(ww).filter((k) => /sheriff|bount|wanted/i.test(k)).forEach((k) => roots.push(ww[k]));
+    } catch (e) {
+      /* none */
+    }
+    roots.forEach(scanObj);
+    return out;
+  }
+  const BOUNTY_GUESS = [
+    { fn: 'mode', win: 'building_sheriff', action: 'index' },
+    { fn: 'call', win: 'building_sheriff', action: 'index' },
+    { fn: 'mode', win: 'building_sheriff', action: '' },
+  ];
+  // The wanted list, read at most every 2 hours (or now, from the Duels tab button).
+  async function readWanted(force) {
+    const w = state.wanted;
+    if (!force && w && now() - w.at < 2 * 3600000) return w;
+    if (!force && now() < (C.wantedWait || 0)) return w || null;
+    C.wantedWait = now() + 30 * 60000;
+    const h = G.homeTown();
+    const params = h ? { town_id: h.id } : {};
+    const tries = [];
+    if (state.bountyReq) tries.push(state.bountyReq);
+    bountyFromCode().forEach((c) => tries.push(c));
+    if (!state.bountyReq && (force || state.bountyGuessDay !== utcDay())) {
+      state.bountyGuessDay = utcDay();
+      BOUNTY_GUESS.forEach((g) => tries.push(Object.assign({ by: 'guess' }, g)));
+    }
+    const seen = new Set();
+    const errs = [];
+    for (const t of tries) {
+      const key = t.fn + ' ' + t.win + '/' + t.action;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (seen.size > 6) break;
+      let r;
+      C.ownBounty = true; // (not "learned from your window")
+      try {
+        r = await ajax(t.fn, t.win, t.action, params, 20000);
+      } catch (e) {
+        r = { error: true, msg: e.message };
+      } finally {
+        C.ownBounty = false;
+      }
+      if (!r || r.error) {
+        errs.push(key + ': ' + errText(r));
+        continue;
+      }
+      noteWantedRaw(t, r);
+      const list = parseWanted(r);
+      if (list.length || hasBountyWord(r)) {
+        const learned = !state.bountyReq || state.bountyReq.win !== t.win || state.bountyReq.action !== t.action;
+        state.bountyReq = { fn: t.fn, win: t.win, action: t.action, by: t.by || 'learned', at: (state.bountyReq && !learned && state.bountyReq.at) || now() };
+        state.wanted = { at: now(), list: list.slice(0, 60), by: state.bountyReq.by };
+        C.wantedErr = '';
+        if (learned) log('Bounty hunting: found the Sheriff\'s wanted list (' + list.length + ' player' + (list.length === 1 ? '' : 's') + ' with a bounty).', 'good');
+        return state.wanted;
+      }
+      errs.push(key + ': no wanted list in the reply');
+    }
+    C.wantedErr = errs.length ? errs.slice(0, 3).join(' · ') : 'no request for the wanted list known yet';
+    if (!state.bountyReq) logOnce('wantednone' + utcDay(), "Bounty hunting: couldn't read the Sheriff's wanted list yet. Open your town's Sheriff and its bounties once: the bot learns the list from that.", 'warn');
+    return state.wanted || null;
+  }
+  // Watch the game's own requests: your look at the Sheriff's bounties teaches the wanted-list request.
+  function learnWanted(fn, win, action, resp) {
+    if (!resp || resp.error || C.ownBounty) return;
+    noteWantedRaw({ fn, win, action }, resp);
+    const list = parseWanted(resp);
+    if (!list.length && !hasBountyWord(resp)) return;
+    const was = state.bountyReq;
+    state.bountyReq = { fn, win, action, by: was && was.win === win && was.action === action ? was.by : 'watched', at: now() };
+    state.wanted = { at: now(), list: list.slice(0, 60), by: state.bountyReq.by };
+    C.wantedErr = '';
+    if (!was) log('Bounty hunting: learned the Sheriff\'s wanted list from your window (' + list.length + ' player' + (list.length === 1 ? '' : 's') + ' with a bounty).', 'good');
+  }
+  const wrappedBy = (f, mark) => {
+    for (let i = 0; f && i < 8; i++, f = f.__orig) if (f[mark]) return true;
+    return false;
+  };
+  function watchBounty() {
+    if (typeof Ajax === 'undefined' || !Ajax) return false;
+    let n = 0;
+    for (const [name, kind] of [['remoteCall', 'call'], ['remoteCallMode', 'mode']]) {
+      const orig = Ajax[name];
+      if (typeof orig !== 'function' || wrappedBy(orig, '__twafBt')) continue;
+      const w = function (win, action, params, cb) {
+        try {
+          if (BOUNTY_WIN.test(String(win)) && typeof cb === 'function') {
+            const args = Array.prototype.slice.call(arguments);
+            args[3] = function (resp) {
+              try {
+                return cb.apply(this, arguments);
+              } finally {
+                try {
+                  learnWanted(kind, String(win), String(action), resp);
+                } catch (e) {
+                  /* never in the game's way */
+                }
+              }
+            };
+            return orig.apply(this, args);
+          }
+        } catch (e) {
+          /* pass it on as it was */
+        }
+        return orig.apply(this, arguments);
+      };
+      w.__twafBt = true;
+      w.__orig = orig;
+      Ajax[name] = w;
+      n++;
+    }
+    return n > 0;
+  }
+  const bountyWalkSecs = () => Math.max(1, Number(S().bountyWalkMin) || 30) * 60;
+  const bountyPct = () => Math.max(50, Math.min(99, Number(S().bountyMinPct) || 70));
+  // The wanted players the duel search finds within the bounty walk, each judged; the pick = the best bounty × odds.
+  async function scanBounties(mine) {
+    const s = S();
+    const min = Math.max(0, Number(s.bountyMin) || 0);
+    const wanted = wantedList().filter((x) => x.bounty >= min);
+    const res = { at: now(), mine, wanted: wanted.length, rows: [], pick: null, error: '' };
+    C.bountyScan = res;
+    if (!wanted.length) return res;
+    const found = [];
+    const ids = new Set();
+    let first = null;
+    for (let page = 1; page <= 3; page++) {
+      let r;
+      try {
+        r = await ajax('call', 'duel', 'search_op', { distance: bountyWalkSecs(), order_by: 'ASC', page, sort: 'range', next: 0 });
+      } catch (e) {
+        r = { error: true, msg: e.message };
+      }
+      if (!r || r.error) {
+        res.error = errText(r);
+        break;
+      }
+      const pcs = (r.oplist && r.oplist.pclist) || [];
+      if (!pcs.length || Number(pcs[0].player_id) === first) break;
+      first = Number(pcs[0].player_id);
+      for (const p of pcs) {
+        const w = wantedOf(p);
+        if (w && w.bounty >= min && !ids.has(Number(p.player_id))) {
+          ids.add(Number(p.player_id));
+          found.push(p);
+        }
+      }
+      if (found.length >= wanted.length) break;
+    }
+    const ranked = rankOpponents(found, mine, false, { walk: bountyWalkSecs(), margin: -999, noScan: true });
+    const pMin = bountyPct() / 100;
+    const recent = state.bountyDone || {};
+    for (const o of ranked) {
+      const lately = recent[o.id] && now() - recent[o.id] < 12 * 3600000;
+      o.okB = !lately && o.bounty >= min && o.j.p >= pMin;
+      o.whyB = lately ? 'dueled in the last 12 h' : o.j.p < pMin ? 'win chance ' + Math.round(o.j.p * 100) + '% (needs ' + Math.round(pMin * 100) + '%)' : 'worth it';
+    }
+    res.rows = wanted.slice(0, 12).map((w) => {
+      const o = ranked.find((x) => (w.id && x.id === w.id) || (w.name && x.name.toLowerCase() === w.name.toLowerCase()));
+      if (o) return { id: o.id, name: o.name, bounty: w.bounty, dl: o.dl, p: o.j.p, way: o.way, ok: o.okB, why: o.whyB };
+      const seen = found.some((p) => (w.id && Number(p.player_id) === w.id) || (w.name && strip(p.player_name || '').toLowerCase() === w.name.toLowerCase()));
+      return { id: w.id, name: w.name || '#' + w.id, bounty: w.bounty, dl: w.dl, p: null, way: 0, ok: false, why: seen ? 'not one you duel (your town or alliance, or beat you lately)' : 'not within ' + bountyWalkSecs() / 60 + ' min, or not up for duels' };
+    });
+    res.pick = ranked.filter((o) => o.okB).sort((a, b) => b.j.p * b.bounty - a.j.p * a.bounty)[0] || null;
+    return res;
+  }
+  async function maybeBounty(q) {
+    const s = S();
+    if (noDuels() || !s.bountyHunt || !s.duelPlayers || s.duelRisk === 'off' || s.dryRun || typeof TaskDuel === 'undefined' || now() < (C.bountyWait || 0)) return false;
+    C.bountyWait = now() + (riskKey() === 'hunt' ? 3 : 10) * 60000;
+    const d = dayCount('bounties');
+    if (d.n >= (Number(s.bountyPerDay) || 0) || now() < (state.pduelPause || 0)) return false;
+    if (q.length >= queueSlots() || q.some((t) => /duel/.test(tType(t)))) return false;
+    if (!duelEnergyOk('player')) return false; // v2.0.7
+    if (G.cash() > playerDuelCashMax()) return false; // bank first: a lost duel takes the cash you carry
+    const minHp = riskKey() === 'hunt' ? Math.max(20, Math.min(100, Number(s.duelHuntHpPct) || 60)) : Number(s.duelMinHpPct) || 80; // v2.0.5
+    if (pct(G.health(), G.maxHealth()) < minHp) {
+      if (!(await useBar('hp', Math.ceil((minHp / 100) * G.maxHealth()), 'HP for a bounty duel')) || pct(G.health(), G.maxHealth()) < minHp) return false;
+    }
+    const mine = myDuelLevel();
+    if (!mine) return false;
+    await readWanted(false);
+    if (!wantedList().length) return false;
+    const sc = await scanBounties(mine);
+    const pick = sc.pick;
+    if (!pick) return false;
+    if (C.duelPickOnly) {
+      C.duelPicked = { kind: 'bounty', name: pick.name, id: pick.id, bounty: pick.bounty };
+      return true;
+    }
+    const e0 = G.energy();
+    let ok = false;
+    try {
+      ok = await queueTask(new TaskDuel(Number(pick.id)));
+    } catch (e) {
+      ok = false;
+    }
+    if (!state.bountyDone || typeof state.bountyDone !== 'object') state.bountyDone = {};
+    state.bountyDone[pick.id] = now();
+    if (!ok) {
+      log('The game did not queue a bounty duel against ' + pick.name + '.', 'warn');
+      return false;
+    }
+    d.n++;
+    const pc = Math.round(pick.j.p * 100);
+    state.pduelLast = { at: now(), hp: G.health(), xp: G.xp(), cash: G.cash(), energy: Math.max(0, e0 - G.energy()), name: pick.name, delta: pick.delta, dl: pick.dl, buff: false, p: pick.j.p, head: !q.length, bounty: pick.bounty };
+    log('Bounty hunt: duel queued against ' + pick.name + ' (bounty $' + num(pick.bounty) + ', duel level ' + pick.dl + ', yours ' + mine + ', win chance ~' + pc + '%' + (pick.way ? ', ' + Math.max(1, Math.round(pick.way / 60)) + ' min away' : '') + ').', 'good');
+    noteExtra('bounties', 'vs ' + pick.name + ' (bounty $' + num(pick.bounty) + ', duel level ' + pick.dl + ', ~' + pc + '%)');
+    return true;
   }
 
   // ---------------------------------------------------------------- v1.9: duel style, skill builds, the shaman
@@ -5932,9 +7575,22 @@
   }
 
   // ---- skill builds: where free points go ('auto' = duel skills while duels are on, else XP jobs)
+  // v1.9.7: the helper character never duels (and you can switch duels off for any character): no duel skills either.
+  // v2.0.2: on the helper character only when its helper script says the owner switched duels on ("set duels saloon|all").
+  const helperAllowsDuels = () => {
+    try {
+      return !!(window.TWH && typeof window.TWH.duelsAllowed === 'function' && window.TWH.duelsAllowed());
+    } catch (e) {
+      return false;
+    }
+  };
+  // v2.1.4: only while the helper script runs and says no; the helper character on AutoFarm alone (you stopped using the
+  // helper script) follows its own Duels settings (you, Dec 2: its duels are "just on").
+  const noDuels = () => !!S().noDuels || (isHelperChar() && !!(window.TWH && window.TWH.version) && !helperAllowsDuels());
   function skillFocusNow() {
     const f = S().skillFocus;
-    if (f === 'build' || f === 'xp' || f === 'duel' || f === 'balanced') return f;
+    if (noDuels() && (f === 'duel' || f === 'auto' || !f)) return 'xp';
+    if (f === 'build' || f === 'xp' || f === 'duel' || f === 'balanced' || f === 'jobs') return f;
     return (S().duelPlayers || S().duelNpc) && riskKey() !== 'off' ? 'duel' : 'xp';
   }
   // n skill points over the duel weights: each to the skill furthest below its share (weight / (skill + planned)).
@@ -5995,9 +7651,16 @@
       const def = G.jobDef(x.j.id);
       add((def && def.skills) || {}, 1);
     }
-    const t = xpUnlockTarget();
+    const t = reachableUnlock();
     if (t) add(t.weights, 2);
     return out;
+  }
+  // v2.0.6: the next job worth opening, only when a few points open it (a job hundreds of labor points away would pull
+  // every point into one skill for nothing).
+  const UNLOCK_MAX_PTS = 20;
+  function reachableUnlock() {
+    const t = xpUnlockTarget();
+    return t && t.pts <= UNLOCK_MAX_PTS ? t : null;
   }
   function balancedWeights() {
     const mix = {};
@@ -6007,8 +7670,9 @@
     };
     const work = workWeights();
     const hasWork = Object.keys(work).length > 0;
-    add(duelWeights(), hasWork ? 0.4 : 0.6);
-    if (hasWork) add(work, 0.4);
+    const duel = noDuels() ? 0 : hasWork ? 0.4 : 0.6;
+    if (duel) add(duelWeights(), duel);
+    if (hasWork) add(work, 0.8 - duel);
     add(SURVIVE_W, 0.2);
     return mix;
   }
@@ -6040,7 +7704,70 @@
     }
     return out;
   }
-  const focusLabel = (f) => (f === 'balanced' ? 'balanced build (duels, XP jobs, health)' : f === 'duel' ? duelStyle() + ' duel build' : f === 'xp' ? 'XP jobs' : 'construction');
+  // ---- v2.0.6 the "jobs & quests first" build (you asked it for the secondary): the skills of your best jobs per
+  // energy, of the jobs your quests and your crafting materials need and of the next job worth opening (60 %); health,
+  // toughness, reflex (15 %: less HP lost at work, less sleeping); riding (10 %: the long quest walks); duel skills
+  // last (15 %). No fort battle skills. No skill raises energy itself (a job costs the same energy whatever your
+  // skills): the build gets more out of each energy point by opening better jobs and adding labor points to them.
+  const JOBS_MIX = { work: 0.6, survive: 0.15, ride: 0.1, duel: 0.15 };
+  function jobsWorkWeights() {
+    const out = {};
+    if (!C.jobs) return out;
+    const want = new Map(); // job id -> {j, f}: the highest weight a job gets from any reason
+    const add = (j, f) => {
+      if (!j) return;
+      const was = want.get(j.id);
+      if (!was || was.f < f) want.set(j.id, { j, f });
+    };
+    const src = (base) => jobSources(base)[0] || (lockedSources(base)[0] || {}).job;
+    Object.values(C.jobs.byId)
+      .filter((j) => j.doable)
+      .map((j) => ({ j, xp: jobXpPE(j) }))
+      .filter((x) => x.xp > 0)
+      .sort((a, b) => b.xp - a.xp)
+      .slice(0, 6)
+      .forEach((x) => add(x.j, 1));
+    if (C.quests) {
+      for (const q of C.quests.list) {
+        if (state.excludedQuests[q.id]) continue;
+        for (const r of q.reqs) {
+          if (r.kind === 'job' && r.jobId && !r.solved) add(C.jobs.byId[r.jobId], 1.5);
+          if (r.kind === 'item' && r.itemId && G.bagCount(r.itemId) < (r.count || 1)) add(src(baseId(r.itemId)), 1.5);
+        }
+      }
+    }
+    for (const r of craftTargets().slice(0, 4)) for (const x of r.resources || []) add(src(x.base), 0.75);
+    const t = reachableUnlock();
+    if (t) add(t.job, 2);
+    for (const { j, f } of want.values()) {
+      const n = normW((G.jobDef(j.id) || {}).skills || {});
+      for (const k of Object.keys(n)) out[k] = (out[k] || 0) + n[k] * f;
+    }
+    return out;
+  }
+  function jobsWeights() {
+    const mix = {};
+    const add = (w, share) => {
+      const n = normW(w);
+      for (const k of Object.keys(n)) mix[k] = (mix[k] || 0) + n[k] * share;
+    };
+    const work = jobsWorkWeights();
+    const hasWork = Object.keys(work).length > 0;
+    const duel = noDuels() ? 0 : JOBS_MIX.duel;
+    if (hasWork) add(work, JOBS_MIX.work + JOBS_MIX.duel - duel);
+    if (duel) add(duelWeights(), hasWork ? duel : duel + JOBS_MIX.work);
+    add(SURVIVE_W, JOBS_MIX.survive);
+    add({ ride: 1 }, JOBS_MIX.ride);
+    return mix;
+  }
+  // The attribute whose five skills the jobs build values most (each attribute point raises all five).
+  function jobsAttr() {
+    const mix = jobsWeights();
+    const by = {};
+    for (const k of Object.keys(mix)) by[SKILL_ATTR[k]] = (by[SKILL_ATTR[k]] || 0) + mix[k];
+    return Object.keys(by).sort((a, b) => by[b] - by[a])[0] || 'strength';
+  }
+  const focusLabel = (f) => (f === 'jobs' ? 'jobs & quests first (job, quest and crafting skills, health, riding; duels after)' : f === 'balanced' ?(noDuels() ? 'balanced build (XP jobs, health; no duels)' : 'balanced build (duels, XP jobs, health)') : f === 'duel' ? duelStyle() + ' duel build' : f === 'xp' ? 'XP jobs' : 'construction');
   async function loadSkillOverview(force) {
     if (!force && C.skillOv && now() - C.skillOv.at < 10 * 60000) return C.skillOv;
     let r;
@@ -6050,7 +7777,12 @@
       r = { error: true, msg: e.message };
     }
     if (!r || r.error) return { error: errText(r) };
-    C.skillOv = { at: now(), attrs: r.attributes || {}, skills: r.skills || {}, freeA: Math.max(0, Number(r.open_attrPoints) || 0), freeS: Math.max(0, Number(r.open_skillPoints) || 0), raw: r };
+    // v2.1.0: what your clothes, sets and buffs add (an attribute bonus adds to its five skills): a restructure
+    // is planned without it (you: "assume no bonus").
+    const bonus = {};
+    for (const k of Object.keys(r.skillBonuspoints || {})) bonus[k] = (bonus[k] || 0) + (Number(r.skillBonuspoints[k]) || 0);
+    for (const a of Object.keys(r.attributeBonuspoints || {})) for (const k of Object.keys(SKILL_ATTR)) if (SKILL_ATTR[k] === a) bonus[k] = (bonus[k] || 0) + (Number(r.attributeBonuspoints[a]) || 0);
+    C.skillOv = { at: now(), attrs: r.attributes || {}, skills: r.skills || {}, bonus, freeA: Math.max(0, Number(r.open_attrPoints) || 0), freeS: Math.max(0, Number(r.open_skillPoints) || 0), raw: r };
     return C.skillOv;
   }
   // The shaman (Skills tab): how many points of a skill you put there yourself (the skill minus what its attribute
@@ -6068,6 +7800,7 @@
     const focus = skillFocusNow() === 'build' ? 'xp' : skillFocusNow();
     if (focus === 'duel') to = duelPoints(n, have, {});
     else if (focus === 'balanced') to = sharePoints(n, balancedWeights(), have, {});
+    else if (focus === 'jobs') to = sharePoints(n, jobsWeights(), have, {});
     else {
       const t = xpUnlockTarget();
       if (t && t.skill !== skill) to[t.skill] = n;
@@ -6082,6 +7815,7 @@
     const out = [];
     const seen = new Set();
     const look = (name, fn) => {
+      for (let i = 0; i < 8 && typeof fn === 'function' && (fn.__twafSh || fn.__twafBt || fn.__twafTk || fn.__twh) && typeof fn.__orig === 'function'; i++) fn = fn.__orig; // the game's own, not a wrapper
       if (out.length >= (max || 6) || typeof fn !== 'function' || seen.has(fn)) return;
       seen.add(fn);
       let src = '';
@@ -6131,6 +7865,957 @@
   function openShaman() {
     const w = openGameWindow('shaman') || openGameWindow('reskill') || openGameWindow('skill');
     return w;
+  }
+
+  // ---------------------------------------------------------------- v1.9.7: skill goals, what a point does, the shaman shift
+  const sumObj = (o) => Object.values(o || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+  // The jobs your points must keep doable: your best XP jobs, the jobs your quests ask for, the jobs in the queue.
+  function keyJobs() {
+    if (!C.jobs) return [];
+    const out = new Map();
+    const add = (j, why) => {
+      if (j && j.doable && !out.has(j.id)) out.set(j.id, { j, why, w: (G.jobDef(j.id) || {}).skills || {} });
+    };
+    Object.values(C.jobs.byId)
+      .filter((j) => j.doable)
+      .map((j) => ({ j, xp: jobXpPE(j) }))
+      .sort((a, b) => b.xp - a.xp)
+      .slice(0, 6)
+      .forEach((x) => add(x.j, 'one of your best XP jobs'));
+    if (C.quests) for (const q of C.quests.list) for (const r of q.reqs) if (r.kind === 'job' && r.jobId) add(C.jobs.byId[r.jobId], 'quest "' + q.title + '"');
+    G.queue().forEach((t) => tJobId(t) && add(C.jobs.byId[tJobId(t)], 'in the queue'));
+    return Array.from(out.values());
+  }
+  // Max HP one Health point gives (from your max HP: 100 + (level - 1 + health) x per point).
+  function hpPerPoint() {
+    const ov = C.skillOv;
+    const h = Number(ov && ov.skills && ov.skills.health) || 0;
+    const per = (G.maxHealth() - 100) / Math.max(1, G.level() - 1 + h);
+    return per > 0 && isFinite(per) ? Math.round(per) : 10;
+  }
+  // Locked jobs worth opening for XP (more XP per energy than your best now), cheapest in points first.
+  function unlockGoals(max) {
+    if (!C.jobs) return [];
+    const all = Object.values(C.jobs.byId);
+    const bestNow = all.filter((j) => j.doable).reduce((m, j) => Math.max(m, jobXpPE(j)), 0);
+    const out = [];
+    for (const j of all) {
+      if (j.doable) continue;
+      const xp = jobXpPE(j);
+      if (!(xp > bestNow * 1.1)) continue;
+      const w = (G.jobDef(j.id) || {}).skills || {};
+      const skill = Object.keys(w).filter((k) => SKILL_ATTR[k]).sort((x, y) => Number(w[y]) - Number(w[x]))[0];
+      if (!skill) continue;
+      const short = Math.max(1, 1 - (Number(j.lp) || 0));
+      const pts = Math.ceil(short / Math.max(1, Number(w[skill]) || 1));
+      out.push({ job: j, xp, best: bestNow, short, pts, skill });
+    }
+    return out.sort((a, b) => a.pts - b.pts || b.xp - a.xp).slice(0, max || 3);
+  }
+  // What one more point in a skill does for you, in a few words.
+  function pointText(k, noDuelBit) {
+    const bits = [];
+    const dw = noDuels() || noDuelBit ? {} : duelWeights();
+    if (dw[k]) bits.push('duels ×' + dw[k]);
+    const jobs = keyJobs().filter((x) => Number(x.w[k]) > 0);
+    if (jobs.length) bits.push(jobs.length + ' of your jobs');
+    const u = unlockGoals(10).find((g) => g.skill === k);
+    if (u) bits.push('opens ' + u.job.name + ' in ' + u.pts);
+    if (k === 'health') bits.push('+' + hpPerPoint() + ' HP');
+    if (k === 'build') bits.push('town building');
+    return bits.join(' · ');
+  }
+  // Your goals, in order: jobs a quest or crafting waits for, jobs worth opening for XP, duels, health.
+  function skillGoals() {
+    const out = [];
+    for (const b of blockedJobs().slice(0, 3)) out.push({ kind: 'quest', text: 'Open ' + b.job.name + ' for ' + b.why + ': ' + b.short + ' labor points short' });
+    for (const g of unlockGoals(3)) out.push({ kind: 'xp', text: 'Open ' + g.job.name + ' (' + g.xp.toFixed(1) + ' XP per energy, your best now ' + g.best.toFixed(1) + '): ' + g.short + ' labor points short = ' + g.pts + ' point' + (g.pts > 1 ? 's' : '') + ' in ' + SKILL_NAME[g.skill] });
+    const ov = C.skillOv;
+    if (ov && !noDuels()) {
+      const dw = duelWeights();
+      const score = Object.keys(dw).reduce((a, k) => a + dw[k] * (Number(ov.skills[k]) || 0), 0);
+      if (skillFocusNow() === 'jobs') out.push({ kind: 'duel', text: 'Duels (' + duelStyle() + '): duel skills ' + Math.round(score) + ' (weighted). Jobs & quests build: duels come after jobs (15 % of the points); duel skills over that share can move at the shaman' });
+      else out.push({ kind: 'duel', text: 'Duels (' + duelStyle() + '): duel skills ' + Math.round(score) + ' (weighted). They are never lowered at the shaman; new points go first where they help duels and jobs both' });
+    } else if (noDuels()) out.push({ kind: 'duel', text: 'No duels on this character: duel skills count only where your jobs use them' });
+    if (ov) out.push({ kind: 'hp', text: 'Health ' + (Number(ov.skills.health) || 0) + ': max HP ' + G.maxHealth() + ' (+' + hpPerPoint() + ' per point)' });
+    return out;
+  }
+  // Points put into each skill by hand (the skill minus what its attribute gives).
+  function placedPoints() {
+    const ov = C.skillOv;
+    const out = {};
+    if (!ov) return out;
+    for (const k of Object.keys(SKILL_ATTR)) out[k] = Math.max(0, (Number(ov.skills[k]) || 0) - (Number(ov.attrs[SKILL_ATTR[k]]) || 0));
+    return out;
+  }
+  // What a point in each skill is worth to you: duel skills and your jobs' skills (both = more), and health.
+  // v2.0.6: for a build you name ('balanced' / 'jobs'), else the build your new points follow.
+  function shiftWeights(build) {
+    const f = build || skillFocusNow();
+    if (f === 'build') return null; // construction build: nothing to shift
+    if (f === 'jobs') return jobsWeights();
+    const duel = noDuels() ? {} : normW(duelWeights());
+    const work = normW(workWeights());
+    const surv = normW(SURVIVE_W);
+    const dS = noDuels() ? 0 : 0.4;
+    const wS = 0.8 - dS;
+    const w = {};
+    for (const k of Object.keys(SKILL_ATTR)) {
+      const v = (duel[k] || 0) * dS + (work[k] || 0) * wS + (surv[k] || 0) * 0.2;
+      if (v > 0) w[k] = v;
+    }
+    return w;
+  }
+  // Skills the shaman never lowers: your duel skills (they stay as good as they are), and construction on the helper
+  // (town building is one of its jobs). v2.0.6: the jobs & quests build puts jobs before duels, so there duel skills
+  // over their share can move too.
+  function shiftProtected(build) {
+    const out = new Set();
+    if (!noDuels() && (build || skillFocusNow()) !== 'jobs') for (const k of Object.keys(duelWeights())) if (SKILL_ATTR[k]) out.add(k);
+    if (isHelperChar() && S().buildTown) out.add('build');
+    return out;
+  }
+  // At most this many points can leave a skill without a key job dropping out of reach.
+  function maxTake(k, n) {
+    let m = n;
+    for (const x of keyJobs()) {
+      const w = Number(x.w[k]) || 0;
+      if (w > 0) m = Math.min(m, Math.max(0, Math.floor((lpNoBonus(x) - 1) / w)));
+    }
+    return m;
+  }
+  // v2.1.0: a job's labor points without your clothes, sets and buffs (gear changes; the points stay).
+  function lpNoBonus(x) {
+    const b = (C.skillOv && C.skillOv.bonus) || {};
+    let lp = Number(x.j.lp) || 0;
+    for (const k of Object.keys(x.w || {})) lp -= (Number(x.w[k]) || 0) * (Number(b[k]) || 0);
+    return lp;
+  }
+  // The shift: points out of skills worth little to you (over their share, not protected, no key job hurt) into the
+  // skills worth most. {from, to, total, gap, notes} or null without your skills.
+  // v2.0.6: build / weights: for the one-time reskill (its build, and the weights fixed when it started).
+  function shiftPlan(maxN, build, weights) {
+    const ov = C.skillOv;
+    if (!ov) return null;
+    const w = weights || shiftWeights(build);
+    if (!w) return { from: {}, to: {}, total: 0, gap: 0, notes: ['construction build: nothing to shift'] };
+    const placed = placedPoints();
+    const P = sumObj(placed);
+    const attrPart = {};
+    for (const k of Object.keys(SKILL_ATTR)) attrPart[k] = Number(ov.attrs[SKILL_ATTR[k]]) || 0;
+    const ideal = sharePoints(P, w, attrPart, {});
+    const prot = shiftProtected(build);
+    const worked = workedSkills();
+    const kept = [];
+    const cands = [];
+    for (const k of Object.keys(SKILL_ATTR)) {
+      if (prot.has(k)) continue;
+      const over = (placed[k] || 0) - (ideal[k] || 0);
+      if (over <= 0) continue;
+      if (worked[k]) {
+        kept.push(k); // v2.0.7: a job you work a lot uses it: fewer labor points there = more danger, more HP lost
+        continue;
+      }
+      const can = maxTake(k, over);
+      if (can > 0) cands.push({ k, n: can, v: w[k] || 0 });
+    }
+    cands.sort((a, b) => a.v - b.v || b.n - a.n);
+    const gap = cands.reduce((a, c) => a + c.n, 0);
+    const from = {};
+    let left = Math.max(0, Number(maxN) || 0);
+    for (const c of cands) {
+      if (left <= 0) break;
+      const n = Math.min(c.n, left);
+      from[c.k] = n;
+      left -= n;
+    }
+    const total = sumObj(from);
+    const have = Object.assign({}, ov.skills);
+    for (const k of Object.keys(from)) have[k] = (Number(have[k]) || 0) - from[k];
+    const wTo = {};
+    for (const k of Object.keys(w)) if (!from[k]) wTo[k] = w[k];
+    const to = total ? sharePoints(total, wTo, have, {}) : {};
+    const notes = [];
+    if (prot.size) notes.push('never lowered: ' + Array.from(prot).map((k) => SKILL_NAME[k]).join(', '));
+    if (kept.length) {
+      const jobs = Array.from(new Set([].concat(...kept.map((k) => worked[k])))).slice(0, 4);
+      notes.push('kept for the jobs you work most (' + jobs.join(', ') + '), so they get no more dangerous: ' + kept.map((k) => SKILL_NAME[k]).join(', '));
+    }
+    return { from, to, total, gap, notes, kept };
+  }
+  // v2.0.7: the jobs you work most (the report's runs, top 5) and the queued ones. The shaman never lowers a skill they
+  // use (shiftKeepWorked): their labor points, and with them their danger, stay where they are.
+  function workedJobs(max) {
+    const runs = {};
+    for (const e of Object.values(R().jobs || {})) if (e && e.j) runs[e.j] = (runs[e.j] || 0) + (Number(e.n) || 0);
+    const ids = Object.keys(runs)
+      .filter((id) => runs[id] > 0)
+      .sort((a, b) => runs[b] - runs[a])
+      .slice(0, max || 5)
+      .map(Number);
+    for (const t of G.queue()) {
+      const id = Number(tJobId(t));
+      if (id && ids.indexOf(id) < 0) ids.push(id);
+    }
+    return ids.map((id) => ({ id, name: G.jobName(id), runs: runs[id] || 0, w: (G.jobDef(id) || {}).skills || {} }));
+  }
+  // {skill: [job names]} for the skills those jobs use.
+  function workedSkills() {
+    const out = {};
+    if (!S().shiftKeepWorked) return out;
+    for (const x of workedJobs(5)) for (const k of Object.keys(x.w)) if (SKILL_ATTR[k] && Number(x.w[k]) > 0) (out[k] = out[k] || []).push(x.name);
+    return out;
+  }
+  const moveText = (m) => Object.keys(m || {}).filter((k) => m[k] > 0).map((k) => m[k] + ' ' + SKILL_NAME[k]).join(', ');
+
+  // ---- the game's shaman request: learned by watching one shaman use (yours), or read from the game's own code
+  function shamanFn() {
+    try {
+      if (typeof SkillsWindow !== 'undefined' && SkillsWindow && typeof SkillsWindow.butShamanOkClicked === 'function') return SkillsWindow.butShamanOkClicked;
+    } catch (e) {
+      /* not loaded */
+    }
+    let keys = [];
+    try {
+      keys = Object.keys(window).filter((k) => /skill/i.test(k));
+    } catch (e) {
+      keys = [];
+    }
+    for (const k of keys) {
+      try {
+        const v = window[k];
+        if (v && typeof v.butShamanOkClicked === 'function') return v.butShamanOkClicked;
+        if (v && v.prototype && typeof v.prototype.butShamanOkClicked === 'function') return v.prototype.butShamanOkClicked;
+      } catch (e) {
+        /* next */
+      }
+    }
+    return null;
+  }
+  function shamanFromCode() {
+    const fn = shamanFn();
+    if (!fn) return null;
+    let src = '';
+    try {
+      src = Function.prototype.toString.call(fn);
+    } catch (e) {
+      return null;
+    }
+    const i = src.indexOf('save_skill_changes');
+    const seg = i >= 0 ? src.slice(i, i + 900) : '';
+    const mod = seg.match(/modifier\s*:\s*(['"])([\w-]+)\1/);
+    const st = seg.match(/stringify\(\s*\{([^}]*)\}/);
+    const keys = st ? Array.from(st[1].matchAll(/([A-Za-z_$][\w$]*)\s*:/g)).map((m) => m[1]) : [];
+    return { modifier: mod ? mod[2] : '', keys, src: src.slice(0, 2500) };
+  }
+  const STD_KEYS = ['attribute_modifications', 'skill_modifications', 'attribute_points_used', 'skill_points_used'];
+  // The request to use: the watched one, else the one from the game's code (tested once with a single point).
+  function shamanTpl() {
+    if (state.shamanTpl && !state.shamanTpl.bad) return state.shamanTpl;
+    if (state.shamanCode && state.shamanCode.bad) return null;
+    const c = shamanFromCode();
+    if (!c || !c.modifier || c.modifier === 'add') return null;
+    if (c.keys.length && !c.keys.every((k) => STD_KEYS.indexOf(k) >= 0)) return null; // a format we don't know: watch you once
+    const known = state.shamanCode && state.shamanCode.modifier === c.modifier ? state.shamanCode : null;
+    return known || (state.shamanCode = { modifier: c.modifier, str: true, data: { attribute_modifications: {}, skill_modifications: {}, attribute_points_used: 0, skill_points_used: 0 }, sign: -1, by: 'code', ok: false, triedSigns: [] });
+  }
+  const isShamanReq = (params) => {
+    const p = params || {};
+    if (p.modifier && String(p.modifier) !== 'add') return true;
+    return /:\s*-\d/.test(typeof p.data === 'string' ? p.data : JSON.stringify(p.data || ''));
+  };
+  // Watch the game's own requests: a shaman use that worked teaches the request (yours, from the Skills window).
+  function watchShaman() {
+    if (typeof Ajax === 'undefined' || typeof Ajax.remoteCall !== 'function' || Ajax.remoteCall.__twafSh) return false;
+    const orig = Ajax.remoteCall;
+    const w = function (win, action, params, cb) {
+      try {
+        if (String(win) === 'skill' && String(action) === 'save_skill_changes' && !C.ownShaman && isShamanReq(params)) {
+          const args = Array.prototype.slice.call(arguments);
+          const cash0 = G.cash();
+          args[3] = function (resp) {
+            try {
+              if (typeof cb === 'function') return cb.apply(this, arguments);
+            } finally {
+              try {
+                learnShaman(params, resp, cash0);
+              } catch (e) {
+                /* never in the game's way */
+              }
+            }
+          };
+          return orig.apply(this, args);
+        }
+      } catch (e) {
+        /* pass it on as it was */
+      }
+      return orig.apply(this, arguments);
+    };
+    w.__twafSh = true;
+    w.__orig = orig;
+    Ajax.remoteCall = w;
+    return true;
+  }
+  const MONEY_ONLY = /nugget|\bbonds?\b|premium|gold|upb/i;
+  function learnShaman(params, resp, cash0) {
+    if (!resp || resp.error) return;
+    const p = params || {};
+    const str = typeof p.data === 'string';
+    let obj = null;
+    try {
+      obj = str ? JSON.parse(p.data) : p.data;
+    } catch (e) {
+      obj = null;
+    }
+    if (!obj || typeof obj !== 'object') {
+      logOnce('shamanfmt', 'Saw a shaman use but could not read its format: queued shifts stay semi-automatic. Send me Copy diagnostics.', 'warn');
+      return;
+    }
+    if (MONEY_ONLY.test(JSON.stringify(obj) + ' ' + String(p.modifier || ''))) {
+      log('That shaman use paid with nuggets or bonds: not learned (the bot only ever pays dollars).', 'warn');
+      return;
+    }
+    let sign = 0;
+    const scan = (o) => {
+      for (const k of Object.keys(o)) {
+        const v = o[k];
+        if (v && typeof v === 'object') scan(v);
+        else if (SKILL_ATTR[k] && Number(v)) sign = sign || Math.sign(Number(v));
+      }
+    };
+    scan(obj);
+    if (!sign) return; // nothing moved
+    state.shamanTpl = { modifier: String(p.modifier || ''), str, data: obj, sign, by: 'watched', at: now() };
+    const paid = cash0 - G.cash();
+    const moved = (() => {
+      let n = 0;
+      const walk = (o) => Object.keys(o).forEach((k) => (o[k] && typeof o[k] === 'object' ? walk(o[k]) : SKILL_ATTR[k] ? (n += Math.abs(Number(o[k]) || 0)) : 0));
+      walk(obj);
+      return n;
+    })();
+    if (paid > 0 && moved > 0) state.shamanCost = paid / moved;
+    // v2.0.6: a one-time reskill day you did by hand: what it cost counts against your limit.
+    if (paid > 0 && state.shift && state.shift.reskill && state.reskill) {
+      state.reskill.spent = (Number(state.reskill.spent) || 0) + paid;
+      state.shift.paid = (Number(state.shift.paid) || 0) + paid;
+    }
+    log('Learned how the shaman moves points (' + (p.modifier || 'no modifier') + '). From now on queued skill shifts run by themselves.', 'good');
+    if (state.shift && state.shift.status === 'semi') state.shift.status = 'freed';
+    save();
+  }
+  // The shaman request for these points, in the learned format.
+  function shamanPayload(tpl, from) {
+    const total = sumObj(from);
+    const sign = tpl.sign || -1;
+    const map = {};
+    for (const k of Object.keys(from)) if (from[k] > 0) map[k] = sign * from[k];
+    const attrish = (key, v) => /attr/i.test(key) || (v && typeof v === 'object' && Object.keys(v).length && Object.keys(v).every((x) => !SKILL_ATTR[x] && SKILL_NAME[x]));
+    const skillish = (key, v) => (v && typeof v === 'object' && Object.keys(v).length ? Object.keys(v).every((x) => SKILL_ATTR[x]) : /skill/i.test(key));
+    const walk = (o) => {
+      const out = {};
+      for (const key of Object.keys(o)) {
+        const v = o[key];
+        if (v && typeof v === 'object') out[key] = attrish(key, v) ? {} : skillish(key, v) ? map : walk(v);
+        else if (typeof v === 'number') out[key] = /attr/i.test(key) ? 0 : /skill/i.test(key) ? (v < 0 || (!v && sign < 0) ? -total : total) : v;
+        else out[key] = v;
+      }
+      return out;
+    };
+    const data = walk(tpl.data || {});
+    return { modifier: tpl.modifier, data: tpl.str === false ? data : JSON.stringify(data) };
+  }
+  // The helper script lets exactly these points through (and nothing else at the shaman).
+  function setShamanPermit(from, ms) {
+    try {
+      if (window.TWAF) window.TWAF.shamanPermit = from ? { from: Object.assign({}, from), until: now() + (ms || 60000) } : null;
+    } catch (e) {
+      /* fine */
+    }
+  }
+  function queueShift(p, by) {
+    if (!p || !p.total) return false;
+    state.shift = { from: Object.assign({}, p.from), to: Object.assign({}, p.to), total: p.total, at: now(), by, status: 'queued' };
+    log('Skill shift queued (' + (by === 'auto' ? 'planned by the bot' : 'by you') + '): ' + moveText(p.from) + ' → ' + moveText(p.to) + '.', 'good');
+    C.shiftWait = 0;
+    save();
+    return true;
+  }
+  function endShift(text, kind) {
+    const sh = state.shift;
+    if (sh) {
+      if (!Array.isArray(state.shiftLog)) state.shiftLog = [];
+      state.shiftLog.unshift({ at: now(), text });
+      state.shiftLog = state.shiftLog.slice(0, 8);
+    }
+    state.shift = null;
+    state.shiftLast = now();
+    setShamanPermit(null);
+    if (text) log(text, kind || 'good');
+    if (sh && sh.reskill) reskillDayEnded();
+    save();
+  }
+  // Free skill points that belong to a queued shift (freed at the shaman): {skill: n}.
+  function shiftTargets(freeS) {
+    const sh = state.shift;
+    if (!sh || !(sh.status === 'semi' || sh.status === 'freed') || !(freeS > 0)) return {};
+    const out = {};
+    let left = freeS;
+    for (const k of Object.keys(sh.to || {})) {
+      const n = Math.min(left, Number(sh.to[k]) || 0);
+      if (n > 0) {
+        out[k] = n;
+        left -= n;
+      }
+    }
+    return out;
+  }
+  function shiftSpent(put) {
+    const sh = state.shift;
+    if (!sh) return;
+    for (const k of Object.keys(put)) sh.to[k] = Math.max(0, (Number(sh.to[k]) || 0) - put[k]);
+    // v2.0.6: points you freed at the shaman for a reskill day count once they are back in (the bot's own count theirs).
+    if (sh.reskill && sh.byHand && state.reskill) state.reskill.done = (Number(state.reskill.done) || 0) + sumObj(put);
+    if (!sumObj(sh.to)) endShift(sh.reskill ? reskillDayText(sh, sh.byHand) : 'Skill shift done: ' + moveText(sh.from) + ' moved at the shaman' + (sh.status === 'semi' ? ' (by hand)' : '') + '.');
+    else if (sh.step && sh.status === 'freed' && sumObj(sh.from) > 0) sh.status = 'queued'; // a point put back late: go on
+  }
+  // Semi-automatic: open the shaman and say exactly what to click; the freed points are put back by the bot.
+  function semiShift(sh, why) {
+    if (sh.status !== 'semi') {
+      sh.status = 'semi';
+      sh.semiAt = now();
+      sh.byHand = true;
+      setShamanPermit(sh.from, 6 * 3600000);
+      const w = openShaman();
+      const rs = sh.reskill && state.reskill;
+      // v2.0.6: a reskill day by hand: no new tasks for a while, so the queue is empty when you get to the shaman.
+      if (rs) state.shiftDrain = state.shiftDrain || now();
+      const budget = rs ? ' The shaman shows the price before you press OK: your reskill limit has $' + num(Math.max(0, rs.cap - rs.spent)) + ' left. It only works with nothing queued, so the bot adds no new tasks for up to ' + (Number(S().shamanDrainH) || 3) + ' h.' : '';
+      log((rs ? 'One-time reskill, day ' + sh.day + ', one step for you' : 'Skill shift, one step for you') + (why ? ' (' + why + ')' : '') + ': ' + (w ? 'the shaman is open' : 'open Skills in the game and click the shaman (Indian symbol)') + '. Lower ' + moveText(sh.from) + ' and press OK (dollars only). The bot then puts the ' + sh.total + ' points into ' + moveText(sh.to) + ' by itself.' + budget, 'warn');
+      save();
+    }
+    return false;
+  }
+  async function maybeShift() {
+    const s = S();
+    if (!s.autoSkills || s.dryRun || now() < (C.shiftWait || 0)) return false;
+    C.shiftWait = now() + 10 * 60000;
+    const every = Math.max(1, Number(s.shamanEveryH) || 24) * 3600000;
+    // v2.0.6: a running one-time reskill queues its next day's points (and the bot's own shifts wait until it ends).
+    if (reskillOn() && !state.shift && C.jobs && now() >= (Number(state.reskill.nextAt) || 0)) {
+      const ov = await loadSkillOverview(true);
+      if (!ov || ov.error) return false;
+      reskillQueueDay();
+    }
+    if (!state.shift && s.shamanAuto && !reskillOn() && C.jobs && now() - (Number(state.shiftLast) || 0) >= every) {
+      const ov = await loadSkillOverview(false);
+      if (!ov || ov.error) return false;
+      const p = shiftPlan(Number(s.shamanMaxPoints) || 5);
+      if (p && p.total > 0 && p.gap >= Math.max(1, Number(s.shamanMinGap) || 3)) queueShift(p, 'auto');
+      else state.shiftLast = now() - every + 6 * 3600000; // look again in 6 hours
+    }
+    const sh = state.shift;
+    if (!sh) return false;
+    if ((sh.status === 'semi' || sh.status === 'freed') && now() - (sh.semiAt || sh.at) > 12 * 3600000) {
+      endShift('Skill shift dropped: nothing was freed at the shaman in 12 hours (the bot plans a new one later).', 'warn');
+      return false;
+    }
+    if (sh.status !== 'queued') return false;
+    // v2.0.5: the shaman only works with nothing queued ("Skills can only be changed when no assignments are
+    // active!"). A due shift lets the queue run empty: no new tasks, nothing queued is touched; the shift goes the
+    // moment the queue is empty (after a sleep, too). At most shamanDrainH hours, then 6 hours of normal work.
+    const q = G.queue();
+    if (q.length) {
+      // Only when the shift can be paid (price per point learned from the last one): else no reason to wait.
+      const need = shiftCost(sh);
+      if (need < 0 && sh.reskill) return reskillLimit(Number(state.shamanCost) || 0);
+      if (need < 0 || (need > 0 && G.cash() < need)) {
+        state.shiftDrain = 0;
+        return false;
+      }
+      // v2.1.0: you had to empty the queue by hand for the shaman. Now the bot cancels its OWN tasks that have not
+      // started (the energy comes back); the running one finishes; your own tasks are never touched.
+      if (!state.shiftDrainCleared || now() - state.shiftDrainCleared > 30 * 60000) {
+        state.shiftDrainCleared = now();
+        if (await cancelOwnWaiting(q, 'for the shaman')) return false;
+      }
+      if (!state.shiftDrain) {
+        state.shiftDrain = now();
+        log('Skill shift (' + moveText(sh.from) + ' → ' + moveText(sh.to) + ') is due: the shaman only works with nothing queued, so no new tasks until the queue is done (nothing queued is touched).');
+      } else if (now() - state.shiftDrain > Math.max(0.5, Number(s.shamanDrainH) || 3) * 3600000) {
+        state.shiftDrain = 0;
+        C.shiftWait = now() + 6 * 3600000;
+        log('Skill shift: the queue did not run empty in ' + (Number(s.shamanDrainH) || 3) + ' h. Normal work for 6 hours, then it tries again.', 'warn');
+        return false;
+      }
+      C.shiftWait = now() + 15000;
+      return false;
+    }
+    const r = await runShift(sh);
+    const s2 = state.shift;
+    if (!s2 || !(s2.status === 'queued' || (s2.reskill && s2.status === 'semi'))) state.shiftDrain = 0;
+    return r;
+  }
+  // v2.0.6: dollars a queued shift's shaman calls need on hand: 0 while the price is unknown, -1 when even one point
+  // is over the limit (a shift's "dollars per shift", or what is left of the one-time reskill's limit).
+  function shiftCost(sh) {
+    const per = Number(state.shamanCost) || 0;
+    if (!sh || sh.status !== 'queued' || !(per > 0)) return 0;
+    if (sh.reskill) {
+      const rs = state.reskill;
+      const money = rs ? Number(rs.cap) - Number(rs.spent) : 0;
+      if (!(per * RESKILL_MARGIN <= money)) return -1;
+      return Math.ceil(Math.min(money, per * RESKILL_MARGIN * sumObj(sh.from)));
+    }
+    const maxCost = Math.max(0, Number(S().shamanMaxCost) || 0);
+    if (per > maxCost) return -1;
+    return Math.ceil(per * Math.min(sumObj(sh.from), Math.floor(maxCost / per)));
+  }
+  // v2.1.0: cancel the bot's own queued tasks that have not started (the running one goes on; yours stay).
+  async function cancelOwnWaiting(q, why) {
+    if (S().dryRun) return false;
+    const list = q.filter((t, i) => isOwnTask(t) && !(i === 0 && taskStarted(t)) && tQueueId(t));
+    if (!list.length) return false;
+    const tasks = {};
+    list.forEach((t, i) => (tasks[i] = { queueId: tQueueId(t), type: tType(t) }));
+    let r;
+    try {
+      r = await ajax('call', 'task', 'cancel', { tasks });
+    } catch (e) {
+      r = { error: true, msg: e.message };
+    }
+    if (!r || r.error) {
+      log('Could not clear the queue ' + why + ': ' + errText(r) + '. It waits for the tasks to finish instead.', 'warn');
+      return false;
+    }
+    log('Cleared ' + list.length + ' waiting task' + (list.length > 1 ? 's' : '') + ' of the bot ' + why + ' (their energy comes back; ' + (q.length > list.length ? 'the running one finishes, yours stay' : 'nothing else was queued') + ').', 'good');
+    reloadPage('refresh the queue after clearing it ' + why);
+    return true;
+  }
+  // v2.0.5: cash a queued skill shift needs (0 while its price is unknown or over the limit).
+  function shiftCashNeed() {
+    return Math.max(0, shiftCost(state.shift));
+  }
+  // v2.0.5: a due skill shift waits for an empty queue: no new tasks meanwhile (none of yours or the bot's is removed).
+  function shiftDraining() {
+    const sh = state.shift;
+    if (!state.shiftDrain || !sh || !(sh.status === 'queued' || (sh.reskill && sh.status === 'semi'))) {
+      state.shiftDrain = 0;
+      return false;
+    }
+    if (now() - state.shiftDrain > (Math.max(0.5, Number(S().shamanDrainH) || 3) + 0.5) * 3600000) {
+      state.shiftDrain = 0;
+      C.shiftWait = now() + 6 * 3600000;
+      log('Skill shift: still not done after waiting ' + (Number(S().shamanDrainH) || 3) + ' h. Normal work for 6 hours, then it tries again.', 'warn');
+      return false;
+    }
+    return true;
+  }
+  async function runShift(sh) {
+    const s = S();
+    if (state.shamanNoAuto) return semiShift(sh, state.shamanNoAuto);
+    const ov = await loadSkillOverview(true);
+    if (!ov || ov.error) return false;
+    const placed = placedPoints();
+    for (const k of Object.keys(sh.from)) sh.from[k] = Math.min(Number(sh.from[k]) || 0, placed[k] || 0);
+    for (const k of Object.keys(sh.from)) if (!sh.from[k]) delete sh.from[k];
+    sh.total = sumObj(sh.from);
+    if (!sh.total) {
+      endShift('Skill shift dropped: those points are no longer there.', 'warn');
+      return false;
+    }
+    // Dollars only, within the limit per shift; the price per point is learned from the last shift.
+    const per = Number(state.shamanCost) || 0;
+    const maxCost = Math.max(0, Number(s.shamanMaxCost) || 0);
+    if (sh.reskill) {
+      // v2.0.6: the one-time reskill: one point a call, each checked against what is left of your limit.
+      const rs = state.reskill;
+      if (!rs || rs.status !== 'running') {
+        endShift('One-time reskill is not running: its queued day dropped.', 'warn');
+        return false;
+      }
+      if (per > 0 && !(per * RESKILL_MARGIN <= rs.cap - rs.spent)) return reskillLimit(per);
+    } else if (per > 0 && per * sh.total > maxCost) {
+      const n = Math.floor(maxCost / per);
+      if (n < 1) {
+        logOnce('shamancost', 'Skill shift waits: one point costs ~$' + num(Math.round(per)) + ' at the shaman, over your limit of $' + num(maxCost) + ' a shift (the price drops over the days).', 'warn');
+        C.shiftWait = now() + 6 * 3600000;
+        state.shiftDrain = 0;
+        return false;
+      }
+      let cut = sh.total - n;
+      for (const k of Object.keys(sh.from).reverse()) {
+        const d = Math.min(cut, sh.from[k]);
+        sh.from[k] -= d;
+        cut -= d;
+        if (!sh.from[k]) delete sh.from[k];
+      }
+      sh.total = sumObj(sh.from);
+    }
+    const cashNeed = sh.step ? per * RESKILL_MARGIN : per * sh.total;
+    if (per > 0 && G.cash() < cashNeed) {
+      logOnce('shamancash', 'Skill shift waits for ~$' + num(Math.round(cashNeed)) + ' cash on hand.', 'warn');
+      C.shiftWait = now() + 30 * 60000;
+      state.shiftDrain = 0;
+      return false;
+    }
+    const tpl = shamanTpl();
+    if (s.shamanRun !== 'auto') return semiShift(sh, '');
+    if (!tpl) return semiShift(sh, "the game's shaman request isn't known yet: after this one the bot does it by itself");
+    if (sh.reskill && !(per > 0)) return semiShift(sh, "the shaman's price per point isn't known yet: the bot learns it from this one");
+    // Untested request from the game's code: one point first, checked. v2.0.6: a reskill day goes one point a call.
+    const probe = tpl.by === 'code' && !tpl.ok;
+    let from = sh.from;
+    if (probe || sh.step) {
+      const k = Object.keys(sh.from)[0];
+      from = { [k]: 1 };
+    }
+    const n = sumObj(from);
+    const free0 = ov.freeS;
+    const cash0 = G.cash();
+    const pay = shamanPayload(tpl, from);
+    setShamanPermit(from, 60000);
+    C.ownShaman = true;
+    let r;
+    try {
+      r = await ajax('call', 'skill', 'save_skill_changes', pay);
+    } catch (e) {
+      r = { error: true, msg: e.message };
+    } finally {
+      C.ownShaman = false;
+    }
+    if (!r || r.error) {
+      const msg = errText(r);
+      // v2.0.5: something got queued meanwhile: not a bad request, it waits for an empty queue again.
+      if (/assignment|no (task|job)s? (are|is) active|while .*(work|task)|tasks? (are|is) (active|running)/i.test(msg)) {
+        state.shiftDrain = state.shiftDrain || now();
+        C.shiftWait = now() + 15000;
+        logOnce('shamanbusy', 'Skill shift waits for an empty queue (the shaman said: ' + msg + ').');
+        return false;
+      }
+      // v2.0.6: the helper script said no (its allowShaman is off): not a bad request, nothing learned is dropped.
+      if (/allowShaman|skill shift AutoFarm announces/i.test(msg)) {
+        const text = 'The helper script blocks the shaman (' + msg + '). In its command box: set allowShaman on.';
+        if (sh.reskill) {
+          stopReskill('the helper script blocks the shaman: in its command box, set allowShaman on, then Go on');
+          return false;
+        }
+        endShift(text, 'warn');
+        return false;
+      }
+      if (MONEY_ONLY.test(msg)) {
+        state.shamanNoAuto = 'the shaman asked for nuggets or bonds';
+        log('The shaman wants nuggets or bonds: the bot never pays those. Shifts stay semi-automatic (' + msg + ').', 'warn');
+        return semiShift(sh, state.shamanNoAuto);
+      }
+      if (probe) {
+        tpl.triedSigns = (tpl.triedSigns || []).concat([tpl.sign]);
+        if (tpl.triedSigns.length < 2) {
+          tpl.sign = -tpl.sign;
+          C.shiftWait = now() + 60000;
+          return false;
+        }
+        tpl.bad = true;
+      } else if (state.shamanTpl === tpl) tpl.bad = true;
+      log('The shaman refused the shift (' + msg + ').', 'warn');
+      return semiShift(sh, msg);
+    }
+    const ov2 = await loadSkillOverview(true);
+    const freed = ov2 && !ov2.error ? ov2.freeS - free0 : 0;
+    if (freed < n) {
+      if (probe) tpl.bad = true;
+      else if (state.shamanTpl === tpl) tpl.bad = true;
+      return semiShift(sh, 'the shaman call came back without freeing the points');
+    }
+    if (probe) tpl.ok = true;
+    let cash1 = G.cash();
+    const rm = r.money != null ? r.money : r.msg && r.msg.money;
+    if (rm != null && isFinite(Number(rm)) && Number(rm) < cash0) {
+      cash1 = Number(rm);
+      try {
+        if (typeof Character.setMoney === 'function') Character.setMoney(cash1);
+      } catch (e) {
+        /* the top bar catches up */
+      }
+    }
+    const paid = Math.max(0, cash0 - cash1);
+    if (paid > 0) state.shamanCost = paid / n;
+    if (sh.reskill && state.reskill) {
+      state.reskill.done = (Number(state.reskill.done) || 0) + n;
+      state.reskill.spent = (Number(state.reskill.spent) || 0) + paid;
+      sh.paid = (Number(sh.paid) || 0) + paid;
+    }
+    // Put the freed points where the shift says.
+    const put = {};
+    let left = n;
+    for (const k of Object.keys(sh.to)) {
+      const m = Math.min(left, Number(sh.to[k]) || 0);
+      if (m > 0) {
+        put[k] = m;
+        left -= m;
+      }
+    }
+    for (const k of Object.keys(from)) {
+      sh.from[k] -= from[k];
+      if (!sh.from[k]) delete sh.from[k];
+    }
+    sh.total = sumObj(sh.from);
+    let res;
+    try {
+      res = await ajax('call', 'skill', 'save_skill_changes', { modifier: 'add', data: JSON.stringify({ attribute_modifications: {}, skill_modifications: put, attribute_points_used: 0, skill_points_used: sumObj(put) }) });
+    } catch (e) {
+      res = { error: true, msg: e.message };
+    }
+    if (!res || res.error) {
+      sh.status = 'freed'; // maybeSkills puts them there on its next round
+      sh.semiAt = now();
+      log('Shaman: ' + moveText(from) + ' freed' + (paid ? ' for $' + num(paid) : '') + '; putting them back failed (' + errText(res) + '), the next skill round does it.', 'warn');
+      return true;
+    }
+    for (const k of Object.keys(put)) sh.to[k] = Math.max(0, (Number(sh.to[k]) || 0) - put[k]);
+    C.skillOv = null;
+    if (C.jobs) C.jobs.at = 0;
+    if (sh.step) {
+      // v2.0.6: a reskill day: the next point in a few seconds (no new tasks meanwhile), one log line for the day.
+      if (sh.total > 0) {
+        C.shiftWait = now() + 3000;
+        state.shiftDrain = state.shiftDrain || now();
+        save();
+        return true;
+      }
+      noteExtra('skills', 'reskill day ' + sh.day + ': ' + moveText(sh.from0 || {}) + ' → ' + moveText(sh.to0 || {}));
+      endShift(reskillDayText(sh, false));
+      return true;
+    }
+    const text = 'Shaman: moved ' + moveText(from) + ' → ' + moveText(put) + (paid ? ' for $' + num(paid) : '') + '.';
+    noteExtra('skills', 'shaman ' + moveText(from) + ' → ' + moveText(put));
+    if (sh.total > 0) {
+      log(text + ' The rest follows' + (probe ? ' (the request works: now all of it)' : '') + '.', 'good');
+      C.shiftWait = now() + 30000;
+    } else endShift(text);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- v2.0.6: the one-time reskill
+  // You pick a build ('balanced' for the main, 'jobs' = jobs & quests first for the secondary) and a dollar limit for
+  // the whole thing, and press Start. The bot moves your skill points there a day's points at a time (the shaman's
+  // price rises with each point and drops again over the days) through the skill shift: nothing queued is touched, no
+  // new tasks while the shaman works, dollars only (never nuggets or bonds), one point per call with the price checked
+  // each time, never a point it expects to go past your limit. The build's weights are fixed when it starts, so it
+  // ends; new points follow the same build from then on. Attribute points stay where they are.
+  const RESKILL_MARGIN = 1.25; // the next point may cost up to this much more than the last one
+  const RESKILL_EVERY = 24 * 3600000; // a day between days: the price drops again
+  const reskillOn = () => !!(state.reskill && state.reskill.status === 'running');
+  // v2.1.0: points per shaman visit: all of them (0, the default) or reskillPerDay a day
+  const reskillChunk = () => (Number(S().reskillPerDay) > 0 ? Number(S().reskillPerDay) : 9999);
+  const reskillPaceText = () => (Number(S().reskillPerDay) > 0 ? Number(S().reskillPerDay) + ' points a day' : 'all in one go');
+  function reskillBuild() {
+    const b = S().reskillBuild;
+    if (b === 'balanced' || b === 'jobs') return b;
+    return 'jobs'; // v2.1.0: the helper character's spread works for you: the same build for the main character's one-time restructure
+  }
+  const reskillLabel = (b) => (b === 'jobs' ? 'jobs & quests first' : 'balanced');
+  // The whole move for a build, from your skills now: {from, to, total, gap, notes} (null without your skills).
+  function reskillPlan(build) {
+    return shiftPlan(9999, build || reskillBuild());
+  }
+  // v2.1.1: you said "set it up": the main character's one-time restructure starts by itself once (jobs & quests first, all at
+  // once, at most $10,000, dollars only), as soon as your skills and the job list are read. Only on the main
+  // character, only once; stopping it on the Skills tab works as always.
+  const RESTRUCTURE_ARM = { id: '', player: 0, build: 'jobs', cap: 0 }; // off in the public version
+  async function armRestructure() {
+    if (Number(Character.playerId) !== RESTRUCTURE_ARM.player || isHelperChar() || S().dryRun || state.restructureArmed === RESTRUCTURE_ARM.id || reskillOn()) return false;
+    if (!C.jobs || now() < (C.armWait || 0)) return false;
+    C.armWait = now() + 10 * 60000;
+    const ov = await loadSkillOverview(false);
+    if (!ov || ov.error) return false;
+    S().reskillMaxCost = RESTRUCTURE_ARM.cap;
+    S().reskillBuild = RESTRUCTURE_ARM.build;
+    S().reskillPerDay = 0;
+    const why = startReskill(RESTRUCTURE_ARM.build, RESTRUCTURE_ARM.cap);
+    if (!why || /nothing to move/.test(why)) {
+      state.restructureArmed = RESTRUCTURE_ARM.id;
+      if (why) log('One-time restructure: ' + why + '.', 'good');
+      save();
+      return !why;
+    }
+    logOnce('armwait', 'One-time restructure waits: ' + why + '.');
+    return false;
+  }
+  function startReskill(build, cap) {
+    const b = build === 'jobs' || build === 'balanced' ? build : reskillBuild();
+    const limit = Math.floor(Number(cap) || 0);
+    if (reskillOn()) return 'a one-time reskill is already running';
+    if (!C.skillOv || !C.jobs) return 'your skills and the job list are not read yet';
+    if (!(limit > 0)) return 'set the dollar limit for the whole reskill first';
+    const w = shiftWeights(b);
+    const p = shiftPlan(9999, b, w);
+    if (!p || !p.total) return 'nothing to move: your points already sit where this build wants them';
+    if (state.shift) endShift('Skill shift replaced by the one-time reskill.', 'warn');
+    state.reskill = { build: b, w, total: p.total, from: p.from, to: p.to, done: 0, cap: limit, spent: 0, at: now(), nextAt: 0, day: 0, status: 'running' };
+    Object.assign(S(), { skillFocus: b, autoSkills: true });
+    C.shiftWait = 0;
+    log('One-time reskill started (' + reskillLabel(b) + '): up to ' + p.total + ' points, ' + moveText(p.from) + ' → ' + moveText(p.to) + '. ' + reskillPaceText() + ', dollars only, at most $' + num(limit) + ' in all. New points follow the same build.', 'good');
+    save();
+    return '';
+  }
+  // Go on after the limit or a stop, with a new limit for the whole reskill (what is spent already counts).
+  function resumeReskill(cap) {
+    const rs = state.reskill;
+    if (!rs || rs.status === 'running' || rs.status === 'done') return 'no paused reskill';
+    const limit = Math.floor(Number(cap) || 0);
+    if (!(limit > Number(rs.spent))) return 'the limit for the whole reskill must be above the $' + num(rs.spent) + ' already spent';
+    if (!C.skillOv) return 'your skills are not read yet';
+    const p = shiftPlan(9999, rs.build, rs.w);
+    if (!p || !p.total) {
+      finishReskill();
+      return '';
+    }
+    Object.assign(rs, { cap: limit, total: rs.done + p.total, status: 'running', nextAt: 0 });
+    Object.assign(S(), { skillFocus: rs.build, autoSkills: true });
+    C.shiftWait = 0;
+    log('One-time reskill goes on: ' + p.total + ' points left, at most $' + num(limit) + ' in all ($' + num(rs.spent) + ' spent so far).', 'good');
+    save();
+    return '';
+  }
+  function stopReskill(why) {
+    const rs = state.reskill;
+    if (!rs || rs.status !== 'running') return false;
+    rs.status = 'stopped';
+    rs.endAt = now();
+    const text = 'One-time reskill stopped' + (why ? ' (' + why + ')' : '') + ': ' + rs.done + ' of ' + rs.total + ' points moved for $' + num(rs.spent) + '. Points freed and not put back yet go where your build says.';
+    if (state.shift && state.shift.reskill) endShift(text, 'warn');
+    else log(text, 'warn');
+    save();
+    return true;
+  }
+  function reskillLimit(per) {
+    const rs = state.reskill;
+    if (!rs) return false;
+    rs.status = 'limit';
+    rs.endAt = now();
+    const text = 'One-time reskill paused at your dollar limit: ' + rs.done + ' of ' + rs.total + ' points moved for $' + num(rs.spent) + ' of $' + num(rs.cap) + (per > 0 ? ' (the next point costs about $' + num(Math.round(per)) + ')' : '') + '. To go on, raise the limit on the Skills tab and press Go on.';
+    if (state.shift && state.shift.reskill) endShift(text, 'warn');
+    else log(text, 'warn');
+    save();
+    return false;
+  }
+  function finishReskill() {
+    const rs = state.reskill;
+    if (!rs) return false;
+    rs.status = 'done';
+    rs.endAt = now();
+    log('One-time reskill done (' + reskillLabel(rs.build) + '): ' + rs.done + ' points moved for $' + num(rs.spent) + '. New points keep following this build.', 'good');
+    noteExtra('skills', 'reskill done: ' + rs.done + ' points for $' + num(rs.spent));
+    save();
+    return false;
+  }
+  // A reskill day is over (done, dropped or cut short): the next one in a day, or the end.
+  function reskillDayEnded() {
+    const rs = state.reskill;
+    if (!rs || rs.status !== 'running') return;
+    if (rs.done >= rs.total) {
+      finishReskill();
+      return;
+    }
+    rs.nextAt = now() + RESKILL_EVERY;
+  }
+  function reskillDayText(sh, byHand) {
+    const rs = state.reskill || { done: 0, total: 0, spent: 0, cap: 0 };
+    return 'One-time reskill, day ' + sh.day + (byHand ? ' (by hand)' : '') + ': moved ' + moveText(sh.from0 || {}) + ' → ' + moveText(sh.to0 || {}) + (sh.paid ? ' for $' + num(sh.paid) : '') + '. In all: ' + rs.done + ' of ' + rs.total + ' points, $' + num(rs.spent) + ' of $' + num(rs.cap) + '.';
+  }
+  // The next day's points, planned from your skills now against the build fixed at the start.
+  function reskillQueueDay() {
+    const rs = state.reskill;
+    const left = Math.max(0, rs.total - rs.done);
+    if (!left) return finishReskill();
+    const per = Number(state.shamanCost) || 0;
+    if (per > 0 && !(per * RESKILL_MARGIN <= rs.cap - rs.spent)) return reskillLimit(per);
+    const p = shiftPlan(Math.min(left, reskillChunk()), rs.build, rs.w);
+    if (!p || !p.total) return finishReskill();
+    rs.day = (Number(rs.day) || 0) + 1;
+    state.shift = { from: Object.assign({}, p.from), to: Object.assign({}, p.to), total: p.total, at: now(), by: 'reskill', status: 'queued', reskill: true, step: true, day: rs.day, from0: Object.assign({}, p.from), to0: Object.assign({}, p.to), paid: 0 };
+    C.shiftWait = 0;
+    log('One-time reskill, day ' + rs.day + ': ' + moveText(p.from) + ' → ' + moveText(p.to) + ' (' + rs.done + ' of ' + rs.total + ' points moved so far, $' + num(rs.spent) + ' of $' + num(rs.cap) + ' spent). It goes once the queue is empty.', 'good');
+    save();
+    return true;
+  }
+
+  // ---- v1.9.7: spare clothes and weapons for sale (extra copies, and older pieces no set uses)
+  function gearInUse() {
+    const used = new Set();
+    const add = (ids) => (ids || []).forEach((id) => used.add(baseId(id)));
+    add(Object.values(state.defaultWear || {}));
+    add(Object.values(G.wearNow()));
+    if (!noDuels()) add(bestSetFor(duelWeights()));
+    add(bestSetFor(parseSkills(S().adventureSkills)));
+    add(bestSetFor(parseSkills(S().buildSkills)));
+    for (const n of Object.keys(state.presets || {})) add(Object.values(state.presets[n] || {}));
+    if (C.quests) for (const q of C.quests.list) for (const r of q.reqs) if (r.itemId) add([r.itemId]);
+    const jobIds = new Set(Object.values(R().jobs).map((e) => e.j));
+    G.queue().forEach((t) => tJobId(t) && jobIds.add(tJobId(t)));
+    keyJobs().forEach((x) => jobIds.add(x.j.id));
+    Array.from(jobIds).slice(0, 20).forEach((id) => add(bestGear(id)));
+    return used;
+  }
+  // [{base, itemId, name, count, price (the shop pays), why, ready}] - ready once held spareHoldDays.
+  function gearSellCandidates(all) {
+    const s = S();
+    if (s.sellSpareGear !== 'market' && s.sellSpareGear !== 'shop') return [];
+    if (!state.spareSeen || typeof state.spareSeen !== 'object') state.spareSeen = {};
+    const used = gearInUse();
+    const worn = G.wearNow();
+    const wornBases = new Set(Object.values(worn).map(baseId));
+    const reserve = questReserve();
+    const wishes = helperWishes();
+    const keep = state.keepItems || {};
+    const hold = Math.max(Number(s.spareHoldDays) || 0, isHelperChar() ? 3 : 0) * 86400000;
+    const out = [];
+    const seenNow = {};
+    for (const x of G.bagItems()) {
+      const it = x.item;
+      if (!it || !it.type || it.type === 'yield' || WEAR_SLOTS.indexOf(it.type) < 0) continue;
+      const b = baseId(x.itemId);
+      if (keepItem(it) || keep[b] || reserve[b] || wishes[b]) continue;
+      if (it.set || it.set_id) continue; // set pieces: their bonus is worth more than the price
+      if (Number(it.level) > G.level()) continue; // for later
+      const price = Number(it.sell_price) || 0;
+      if (!(price > 0)) continue; // can't be sold
+      let n;
+      let why;
+      if (wornBases.has(b)) {
+        n = x.count;
+        why = 'you wear one';
+      } else if (used.has(b)) {
+        n = x.count - 1;
+        why = 'extra copy';
+      } else {
+        const cur = G.item(worn[it.type]);
+        const newer = !cur || Number(it.level || 0) > Number(cur.level || 0);
+        n = newer ? x.count - 1 : x.count;
+        why = newer ? 'extra copy' : 'older than your ' + strip(cur.name) + ', no set uses it';
+      }
+      if (n <= 0) continue;
+      seenNow[b] = state.spareSeen[b] || now();
+      const ready = now() - seenNow[b] >= hold;
+      if (!ready && !all) continue;
+      out.push({ base: b, itemId: x.itemId, name: strip(it.name), count: n, price, inv: x.inv, gear: true, why, ready, shopPrice: Number(it.price) || 0, type: it.type });
+    }
+    state.spareSeen = seenNow;
+    return out.sort((a, b) => b.price * b.count - a.price * a.count);
+  }
+  // Gear goes to the shop when the market isn't worth it, or its listing ran out.
+  function gearForShop(x) {
+    if (S().sellSpareGear === 'shop') return true;
+    const prev = state.listed && state.listed[x.base];
+    return !!prev && (prev.shop || now() - prev.at > (prev.days || 2) * 86400000 + 3600000);
+  }
+  const shopOf = (type) => (/^(right_arm|left_arm)$/.test(type) ? 'building_gunsmith' : /^(head|neck|body|belt|pants|foot)$/.test(type) ? 'building_tailor' : 'building_general');
+  function setSellPermit(x, count, total) {
+    try {
+      if (window.TWAF) window.TWAF.sellPermit = x ? { item_id: Number(x.itemId), count, min: Math.ceil(x.price * count), total, until: now() + 60000 } : null;
+    } catch (e) {
+      /* fine */
+    }
   }
 
   // ---------------------------------------------------------------- the plan ahead (Status tab)
@@ -6289,9 +8974,9 @@
       } else out.push({ key: 'quests', label: 'Quest work', xpE: 0, cashE: 0, detail: 'nothing a job can do right now (far trips, fort battles and the like wait)', act: 'quests' });
     }
     const npc = C.npcScan && (C.npcScan.list || []).find((x) => x.j && x.j.ok);
-    if (npc) out.push({ key: 'npc', label: 'NPC duels', xpE: npc.j.perE, cashE: 0, detail: npc.name + ' (level ' + npc.lv + ', ~' + Math.round(npc.j.p * 100) + '% to win), in a town' });
+    if (npc && !noDuels()) out.push({ key: 'npc', label: 'NPC duels', xpE: npc.j.perE, cashE: 0, detail: npc.name + ' (level ' + npc.lv + ', ~' + Math.round(npc.j.p * 100) + '% to win), in a town' });
     const pd = C.duelScan && (C.duelScan.list || []).find((x) => x.j && x.j.ok);
-    if (pd) out.push({ key: 'pduel', label: 'Player duels', xpE: pd.j.perE, cashE: 0, detail: pd.name + ' (duel level ' + pd.dl + ', ~' + Math.round(pd.j.p * 100) + '%' + (pd.bounty ? ', bounty $' + num(pd.bounty) : '') + (pd.j.cash ? ', wins have paid ~$' + num(pd.j.cash) : '') + ')' });
+    if (pd && !noDuels()) out.push({ key: 'pduel', label: 'Player duels', xpE: pd.j.perE, cashE: 0, detail: pd.name + ' (duel level ' + pd.dl + ', ~' + Math.round(pd.j.p * 100) + '%' + (pd.bounty ? ', bounty $' + num(pd.bounty) : '') + (pd.j.cash ? ', wins have paid ~$' + num(pd.j.cash) : '') + ')' });
     return out.sort((a, b) => b.xpE - a.xpE);
   }
   // What really happened (report): XP per energy of each job done, per hour overall, and the duels.
@@ -6419,8 +9104,10 @@
         if (dd) {
           e.e += dd.cost;
           e.xp += dd.xp;
+          dayCount('ework').n += Number(dd.cost) || 0; // v2.0.7: the day's energy on work (the duel budget)
         }
       } else if (x.k === 'build' && finished) {
+        dayCount('ework').n += Math.ceil((12 * (Number(x.d) || 0)) / 3600); // construction: 12 energy an hour
         if (!rep.built) rep.built = {};
         const name = (C.build && C.build.list.find((b) => b.key === x.b) || {}).name || x.b || 'construction';
         const e = rep.built[name] || (rep.built[name] = { n: 0, secs: 0 });
@@ -6523,7 +9210,7 @@
     if (built.length) out.push({ h: 'Town construction', lines: built.map((k) => k + ': ' + rep.built[k].n + ' run' + (rep.built[k].n > 1 ? 's' : '') + (rep.built[k].secs ? ', ' + fmtSpan(rep.built[k].secs * 1000) : '')) });
     if (rep.sleeps) out.push({ h: 'Sleep', lines: ['Slept ' + rep.sleeps + ' time' + (rep.sleeps > 1 ? 's' : '') + (rep.sleepMs ? ', ' + fmtSpan(rep.sleepMs) + ' in all' : '')] });
     const ex = rep.extra || {};
-    const exNames = { skills: 'Skill points', market: 'Market and shops', items: 'Items used', duels: 'Player duels', town: 'Town invites' };
+    const exNames = { skills: 'Skill points', market: 'Market and shops', items: 'Items used', duels: 'Player duels', bounties: 'Bounty hunting', fights: 'Quest fights', town: 'Town invites' };
     for (const k of Object.keys(exNames)) if (ex[k] && ex[k].length) out.push({ h: exNames[k] + ' (' + ex[k].length + ')', lines: ex[k].map((x) => t(x) + ' ' + x.text) });
     const you = needsYou();
     if (you.length) out.push({ h: 'Needs you', lines: you });
@@ -6581,15 +9268,33 @@
         why: farmMode() === 'money' ? 'the money farm' : 'the XP farm',
       };
     }
-    if (!s.smartWake || !s.questPriority || !C.quests || !C.jobs) return { e: full.e, h: full.h, why: '' };
+    if (!s.smartWake || !C.jobs) return { e: full.e, h: full.h, why: '' };
     let r = null;
-    try {
-      r = planQuests([], G.position());
-    } catch (e) {
-      r = null;
+    if (s.questPriority && C.quests) {
+      try {
+        r = planQuests([], G.position());
+      } catch (e) {
+        r = null;
+      }
     }
-    if (!r || !r.plan) return { e: full.e, h: full.h, why: '' };
-    const need = Math.max(Number(s.questWakeEnergy) || 0, Number(r.plan.cost) || 0);
+    if (!r || !r.plan) {
+      // v2.0.5: no quest work waiting: up for the XP grind (the backup) once there is energy for a good stretch of it
+      // (wakeGrindPct) and the HP is clear of the sleep level, not at the full wake levels.
+      const g = Math.max(0, Math.min(100, Number(s.wakeGrindPct) || 0));
+      if (!g) return { e: full.e, h: full.h, why: '' };
+      return {
+        e: Math.min(full.e, Math.max(g, Math.ceil((100 * (Number(s.questWakeEnergy) || 0)) / Math.max(1, G.maxEnergy())))),
+        h: Math.min(full.h, Math.max(Number(s.questWakeHpPct) || 0, s.hpSleepPct + 20, 30)),
+        why: 'the XP grind (no quest work waiting)',
+      };
+    }
+    // v2.1.3: up once there is energy to fill the queue with that work (or to finish the step, if less), not for a
+    // single run: live it woke at 21/150 for "~72 energy" of work, queued one job and went back to bed (a reload and
+    // a hotel trip each time).
+    const run = Number(r.plan.cost) || 0;
+    const step = Number(r.plan.energyNeed) || run;
+    const fill = run * Math.max(1, queueSlots());
+    const need = Math.max(Number(s.questWakeEnergy) || 0, run, Math.min(step, fill || step));
     return {
       e: Math.min(full.e, Math.ceil((100 * need) / Math.max(1, G.maxEnergy()))),
       h: Math.min(full.h, Math.max(Number(s.questWakeHpPct) || 0, s.hpSleepPct + 5)), // never wake straight back into a sleep
@@ -6658,6 +9363,9 @@
     }
     if (!r || r.error) return false;
     const givers = (r.questEmployer || []).filter((g) => g && g.key && g.key !== 'wallpaper_telekom');
+    // v2.0.5: givers the quest book places on the map: remembered by name, for "Go to <name>" steps.
+    if (!state.places || typeof state.places !== 'object') state.places = {};
+    for (const g of givers) if (g.name && Number(g.x) && Number(g.y)) state.places[strip(g.name).toLowerCase()] = { key: String(g.key), x: Number(g.x), y: Number(g.y), name: strip(g.name) };
     let got = 0;
     for (const g of givers) {
       if (room <= 0) break;
@@ -6710,6 +9418,7 @@
     if (!Array.isArray(state.own)) state.own = [];
     pruneOwn(q0);
     checkAway();
+    profileTick(); // v2.1.5
     levelUpTick();
     sampleXp();
     watchPlayerDuel(q0);
@@ -6718,6 +9427,11 @@
     await ensureData();
     trackBag();
     seedStock();
+    if (C.quests && C.jobs) noteLookAhead(); // v2.0.8
+    if (now() - (C.reasonAt || 0) > 3600000) {
+      C.reasonAt = now();
+      reasonSettings(); // v2.1.0
+    }
     // Things that never touch your queue: turning in saloon quests, banking and selling while you stand in town,
     // crafting.
     if (await turnInHere()) return;
@@ -6729,6 +9443,8 @@
     await maybeDeposit(q0);
     await maybeDepositAway();
     await maybeSkills();
+    await armRestructure(); // v2.1.1
+    await maybeShift();
     await collectLoginBonus();
     await maybeUseItems();
     await maybeUseHelpers(q0);
@@ -6738,7 +9454,8 @@
     await identifyLocations();
     await wearQuestItems();
     if (await maybeCraft()) return;
-    await maybeDuelNpc();
+    await questFights();
+    if (!S().duelSession) await maybeDuelNpc(); // v2.0.9: else in a duel session (queue empty, duel set on)
     if (S().waitForMyTasks) {
       const mine = userTasks(q0);
       // Your own sleep at the front, and you allowed waking it: only the wake-up is handled.
@@ -6772,7 +9489,7 @@
       } else {
         state.bankStop = null;
         const here = G.position();
-        if (here && here.x === bs.x && here.y === bs.y) await depositPart(bs, Number(S().awayBankPct) || 0, ' (fee ' + bs.fee + '%, safer than carrying it)');
+        if (nearPos(here, bs)) await depositPart(bs, Number(S().awayBankPct) || 0, ' (fee ' + bs.fee + '%, safer than carrying it)');
       }
     }
     if (state.giverTrip) {
@@ -6785,7 +9502,7 @@
       } else {
         state.giverTrip = null;
         const here = G.position();
-        const arrived = here && here.x === gt.x && here.y === gt.y;
+        const arrived = nearPos(here, gt) || (gt.kind === 'finish' && !gt.employer && inTown()); // v2.0.5: a saloon turn-in: any town
         if (arrived && (gt.kind === 'goto' || gt.kind === 'visit')) {
           await visitGiver(gt);
         } else {
@@ -6795,7 +9512,8 @@
             else await finishQuest(quest);
             return;
           }
-          log('Did not get there (walk cancelled?). Carrying on.', 'warn');
+          // v2.0.5: there, but the quest is already turned in (the saloon turn-in ran first) or gone: nothing to say.
+          if (!arrived) log('Did not get there (walk cancelled?). Carrying on.', 'warn');
         }
       }
     }
@@ -6818,9 +9536,27 @@
       if (pct(G.health(), G.maxHealth()) < S().hpSleepPct) {
         // Knocked out or hurt: a health item instead of the bed, when you have one.
         if (S().useItems && (await useBar('hp', Math.ceil(((Number(S().hpSleepPct) + 15) / 100) * G.maxHealth()), 'HP low, instead of sleeping'))) continue;
+        // v2.0.9: a full queue takes no sleep (live: "The game did not add the sleep task" every 18 s for 8 minutes)
+        if (q.length >= queueSlots()) {
+          state.lastProgress = now();
+          return setPlanText('HP low: the sleep goes in once a queue slot is free');
+        }
         await goSleep('HP is low (' + G.health() + '/' + G.maxHealth() + ')', S().wakeEnergyPct, S().wakeHpPct);
         return;
       }
+      // v2.0.5: a due skill shift: the queue runs empty first (the shaman only works then); nothing queued is touched.
+      if (shiftDraining()) {
+        state.lastProgress = now();
+        if (!q.length) {
+          C.shiftWait = 0;
+          await maybeShift();
+          if (shiftDraining()) return setPlanText(state.shift && state.shift.status === 'semi' ? 'One-time reskill: the queue is empty, waiting for you at the shaman (Skills tab says what to lower)' : 'Skill shift: waiting for the shaman');
+          continue;
+        }
+        return setPlanText('Skill shift due: letting the queue run empty for the shaman (' + q.length + ' task' + (q.length > 1 ? 's' : '') + ' left, nothing new queued)');
+      }
+      // v2.0.9: a duel session (queue empty, duel set on, then the duels) goes before new work and trips
+      if (S().duelSession && state.duelSess && (await duelStep(q))) return;
       const slots = queueSlots();
       if (q.length >= slots) return setPlanText('Queue full (' + q.length + '/' + slots + ')');
       if (farmMode() === 'quests') farGoalStep(q);
@@ -6830,7 +9566,12 @@
       if (await pickupStep(q)) return;
       if (farmMode() === 'quests' && (await shopWalk(q))) return;
       if (await awayBankStop(q)) return;
-      if (await maybeDuelPlayer(q)) return;
+      if (S().duelSession) {
+        if (await duelStep(q)) return; // v2.0.9
+      } else {
+        if (await maybeBounty(q)) return;
+        if (await maybeDuelPlayer(q)) return;
+      }
       const p = planNext(q);
       if (p.kind === 'job') {
         if (G.energy() < p.cost) {
@@ -7094,10 +9835,36 @@
       rep.questLocations = Object.keys(ql).slice(0, 15).map((k) => k + ': ' + JSON.stringify(ql[k]).slice(0, 60));
       rep.locInfo = state.locInfo || {}; // v1.9.5: who each quest location is and which quests it offers
       rep.opKeys = C.opKeys || null; // v1.9.6: what the duel opponent list carries (bounty field?)
-      rep.questRewardSample = C.quests && C.quests.raw && C.quests.raw[0] ? JSON.stringify(C.quests.raw[0].questRewards || C.quests.raw[0].rewards || Object.keys(C.quests.raw[0])).slice(0, 600) : null;
+      rep.questFights = { on: questFightsOn(), targets: fightTargets().map((t) => (t.lose ? 'lose: ' : '') + t.name + ' (' + t.quest.title + ')'), duelList: C.fightList || null, needTown: !!C.fightNeedTown, pause: state.fightPause || {} }; // v2.0.0
+      rep.trips = { farTrips: S().farTrips, trip: state.trip || null, goals: farGoals().map((g) => ({ id: g.id, key: g.key, x: g.x, y: g.y, triedAt: g.triedAt ? new Date(g.triedAt).toISOString() : null, reachedAt: g.reachedAt ? new Date(g.reachedAt).toISOString() : null, doneAt: g.doneAt ? new Date(g.doneAt).toISOString() : null })) }; // v2.0.0
+      rep.bounty = { hunt: !!S().bountyHunt, req: state.bountyReq || null, fromCode: (() => { try { return bountyFromCode(); } catch (e) { return 'error ' + e.message; } })(), wanted: state.wanted ? { at: new Date(state.wanted.at).toISOString(), by: state.wanted.by, list: wantedList().slice(0, 12) } : null, err: C.wantedErr || null, raw: state.wantedRaw || null, scan: C.bountyScan ? { at: new Date(C.bountyScan.at).toISOString(), rows: C.bountyScan.rows, error: C.bountyScan.error } : null, log: state.bountyLog || [], today: dayCount('bounties').n }; // v1.9.8
+      // v2.0.5: how the game walks (its TaskWalk and the walk types its own code uses), its last task refusal, the shaman wait
+      rep.walk = {
+        types: walkTypesFromCode(),
+        taskErr: C.taskErr || null,
+        taskWalk: (() => {
+          try {
+            return typeof TaskWalk === 'function' ? Function.prototype.toString.call(TaskWalk).replace(/\s+/g, ' ').slice(0, 400) : typeof TaskWalk;
+          } catch (e) {
+            return 'error ' + e.message;
+          }
+        })(),
+        code: (() => {
+          try {
+            return findGameCode(/new TaskWalk\(/, 6);
+          } catch (e) {
+            return 'error ' + e.message;
+          }
+        })(),
+      };
+      rep.lookAhead = (() => { try { return lookAheadQuests().map((x) => ({ step: x.qid, title: x.title, at: x.place, after: x.after, items: x.reqs.map((r) => r.count + 'x ' + G.itemName(r.itemId)), unknown: x.unknown })); } catch (e) { return 'error ' + e.message; } })(); // v2.0.8
+      rep.locKeys = Object.keys(state.locInfo || {}).map((k) => k + ': ' + ((state.locInfo[k] || {}).name || '?') + ' → ' + (((state.locInfo[k] || {}).ekey) || '(no key yet)')); // v2.1.0
+      rep.duelSession = { on: !!S().duelSession, sess: state.duelSess || null, nextTry: C.duelSessWait ? new Date(C.duelSessWait).toISOString() : null, npcToday: state.duels && state.duels.day === localDate(new Date()) ? state.duels.n : 0, playerToday: dayCount('pduels').n }; // v2.0.9
+      rep.shamanWait = { shift: state.shift || null, drainSince: state.shiftDrain ? new Date(state.shiftDrain).toISOString() : null, cashNeed: shiftCashNeed() };
+      rep.questRewardSample =C.quests && C.quests.raw && C.quests.raw[0] ? JSON.stringify(C.quests.raw[0].questRewards || C.quests.raw[0].rewards || Object.keys(C.quests.raw[0])).slice(0, 600) : null;
       rep.bountyCode = (() => {
         try {
-          return findGameCode(/bounty|kopfgeld|wanted_?poster/i, 4);
+          return findGameCode(/bounty|kopfgeld|wanted_?poster|sheriff/i, 6);
         } catch (e) {
           return 'error ' + e.message;
         }
@@ -7131,6 +9898,30 @@
       }
       rep.skills = sk.error ? 'error ' + errText(sk) : { freeAttr: sk.open_attrPoints, freeSkill: sk.open_skillPoints, attributes: sk.attributes, skills: sk.skills, plan: (() => { const pl = skillPlanFor(Number(sk.open_attrPoints) || 0, Number(sk.open_skillPoints) || 0); return pl; })() };
       rep.blockedJobs = blockedJobs().slice(0, 8).map((b) => b.job.name + ' short ' + b.short + ' (' + b.why + ')');
+      try {
+        await loadSkillOverview(true);
+        const code = shamanFromCode();
+        rep.shaman = { noDuels: noDuels(), tpl: state.shamanTpl || null, code: code ? { modifier: code.modifier, keys: code.keys, src: code.src } : 'SkillsWindow.butShamanOkClicked not found', codeTpl: state.shamanCode || null, costPerPoint: state.shamanCost || null, noAuto: state.shamanNoAuto || null, shift: state.shift || null, log: state.shiftLog || [], plan: shiftPlan(Number(S().shamanMaxPoints) || 5), overviewKeys: C.skillOv && C.skillOv.raw ? Object.keys(C.skillOv.raw) : null, overviewShaman: C.skillOv && C.skillOv.raw ? JSON.stringify(Object.fromEntries(Object.entries(C.skillOv.raw).filter(([k]) => /sham|reskill|cost|price|reset/i.test(k)))).slice(0, 800) : null };
+        rep.spareGear = gearSellCandidates(true).slice(0, 12).map((x) => x.count + '× ' + x.name + ' $' + x.price + ' (' + x.why + (x.ready ? '' : ', held') + ')');
+      } catch (e) {
+        rep.shaman = 'error ' + e.message;
+      }
+      try {
+        // v2.0.6: the one-time reskill: its state, and what it would move now for each build
+        const rp = (b) => {
+          const p = reskillPlan(b);
+          return p ? { total: p.total, from: p.from, to: p.to } : null;
+        };
+        rep.reskill = { state: state.reskill ? Object.assign({}, state.reskill, { w: undefined }) : null, build: reskillBuild(), jobsAttr: C.jobs ? jobsAttr() : null, balanced: rp('balanced'), jobs: rp('jobs'), worked: workedJobs(5).map((x) => x.name + ' ×' + x.runs) };
+        // v2.0.7: the day's energy: duels vs jobs and construction, and the duel budget
+        // v2.1.3: places "Go to X" steps ask for (with the step's own link data), and quests that can't be finished now
+        rep.places = { unknown: unknownPlaces(), known: Object.values(state.places || {}).filter((x) => x && (x.byYou || x.learned)), goSteps: ((C.quests && C.quests.list) || []).flatMap((q) => q.reqs.filter((r) => goName(r.info)).map((r) => ({ quest: q.title, info: r.info, solved: r.solved, js: r.jsRaw || '', walkId: r.walkId || '' }))).slice(0, 20) };
+        rep.blocked = Array.from(C.lastBlocked || []).map(([id, why]) => ({ id, quest: ((C.quests && C.quests.list.find((x) => x.id === id)) || {}).title, why }));
+        rep.lastDrop = C.lastDrop || null;
+        rep.energy = { max: G.maxEnergy(), now: G.energy(), duelsToday: duelEnergyToday(), workToday: workEnergyToday(), duelPct: S().duelEnergyPct, duelEnergyEach: { npc: duelPayoff('npc').energy, player: duelPayoff('player').energy } };
+      } catch (e) {
+        rep.reskill = 'error ' + e.message;
+      }
     } catch (e) {
       rep.skills = 'error ' + e.message;
     }
@@ -7285,6 +10076,12 @@
       });
       el.addEventListener('click', UI.onClick);
       el.addEventListener('change', UI.onChange);
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && ev.target && ev.target.dataset && ev.target.dataset.cmd != null) {
+          ev.preventDefault();
+          UI.runCmdBox();
+        }
+      });
       el.addEventListener(
         'toggle',
         (ev) => {
@@ -7390,7 +10187,7 @@
         return;
       }
       // Don't redraw while a button in here is being pressed (the 6 s refresh would swallow the click).
-      if (!force && b.contains(document.activeElement) && document.activeElement.tagName === 'BUTTON') return;
+      if (!force && b.contains(document.activeElement) && /^(BUTTON|INPUT|SELECT)$/.test(document.activeElement.tagName)) return; // v2.1.4: not while you type a command
       const q = G.queue();
       const recent = state.log.slice(-5).reverse();
       const al = awayLeft();
@@ -7425,11 +10222,68 @@
         '<span>Report</span><span>' + esc(UI.reportLine()) + ' <a href="#" data-tab="report">more</a></span>' +
         '</div>' +
         UI.planBox() +
+        UI.cmdHtml() +
+        UI.placesHtml() +
         UI.farHtml() +
         UI.wantHtml() +
         '<div class="muted">On: ' + (on.length ? on.join(' · ') : 'nothing') + ' <a href="#" data-tab="settings">change</a></div>' +
         '<div class="log" style="margin-top:6px">' + recent.map((l) => '<div class="' + l.l + '">' + l.t + ' ' + esc(l.m) + '</div>').join('') + '</div>' +
         '<div class="row" style="margin-top:6px"><button data-a="preview">Preview next</button><button data-a="diag">Diagnostics</button><button data-a="copylog">Copy log</button><button data-a="copydiag">Copy diagnostics</button></div>';
+    },
+    // v2.1.3: places your quests send you to ("Go to Waupee's Indian village") that the bot doesn't know yet: pick the
+    // minimap spot once (Map shows it on the game map), and the ones it knows (learned or picked), with Forget.
+    // v2.1.4: the command box: one line, Run (or Enter), the answer below.
+    cmdHtml() {
+      return (
+        '<fieldset><legend>Commands</legend><div class="row"><input type="text" data-cmd="1" style="flex:1" placeholder="help · status · quests · log 20 · places · set duelrisk safe" value="' + esc(C.cmdLast || '') + '"><button data-a="cmdrun">Run</button></div>' +
+        (C.cmdOut ? '<pre id="twaf-cmd-out" style="white-space:pre-wrap;max-height:240px;overflow:auto;margin:4px 0 0;font-size:11px">' + esc(C.cmdOut) + '</pre>' : '<div class="muted">Type a command and press Run (or Enter). "help" lists them.</div>') +
+        '</fieldset>'
+      );
+    },
+    runCmdBox() {
+      const inp = UI.body() && UI.body().querySelector('input[data-cmd]');
+      const v = inp ? inp.value : '';
+      C.cmdLast = v;
+      runCommand(v)
+        .then((out) => {
+          C.cmdOut = '> ' + v + '\n' + out;
+        })
+        .catch((e) => (C.cmdOut = '> ' + v + '\nError: ' + e.message))
+        .then(() => {
+          UI.renderStatus(true);
+          const box = UI.body() && UI.body().querySelector('input[data-cmd]');
+          if (box) box.focus();
+        });
+    },
+    placesHtml() {
+      if (!C.quests || !C.map) return '';
+      const home = G.homeTown();
+      const ql = C.map.questLocs || {};
+      const locs = Object.keys(ql)
+        .map((k) => {
+          const pt = Array.isArray(ql[k]) && Array.isArray(ql[k][0]) ? ql[k][0] : null;
+          if (!pt) return null;
+          const o = { key: k, x: Number(pt[0]), y: Number(pt[1]) };
+          o.secs = home ? wayTime(home, o) : NaN;
+          return o;
+        })
+        .filter(Boolean)
+        .sort((a, b) => (a.secs || 0) - (b.secs || 0));
+      const unknown = unknownPlaces();
+      const goNames = new Set();
+      for (const q of C.quests.list) for (const r of q.reqs) if (!r.solved && goName(r.info)) goNames.add(goName(r.info).toLowerCase());
+      const knownRows = Object.values(state.places || {}).filter((p) => p && (p.byYou || p.learned) && goNames.has(String(p.name || '').toLowerCase()));
+      if (!unknown.length && !knownRows.length) return '';
+      const opts = (sel) => locs.map((l) => '<option value="' + esc(l.key) + '"' + (sel === l.key ? ' selected' : '') + '>' + esc(locLabel(l.key)) + (isFinite(l.secs) ? ' · ' + fmtDur(Math.round(l.secs)) : '') + (home ? ' ' + compass(home, l) : '') + ' (' + l.x + ',' + l.y + ')</option>').join('');
+      let h = '<fieldset><legend>Places your quests ask for</legend>';
+      for (const u of unknown) {
+        h += '<div class="row"><span style="flex:1"><b>' + esc(u.name) + '</b> <span class="muted">for ' + u.quests.map((t) => '"' + esc(t) + '"').join(', ') + '</span></span>' +
+          '<select data-place="' + esc(u.name) + '"><option value="">pick the spot…</option>' + opts('') + '</select>' +
+          '<button data-a="placemap" data-place="' + esc(u.name) + '" title="Show the picked spot on the game map">Map</button></div>';
+      }
+      for (const p of knownRows) h += '<div class="row"><span style="flex:1"><b>' + esc(p.name) + '</b> <span class="muted">' + (p.byYou ? 'your pick' : 'learned ' + fmtWhen(p.learned)) + ' (' + p.x + ',' + p.y + ')</span></span><button data-a="placemap" data-place="' + esc(p.name) + '">Map</button><button data-a="placeforget" data-place="' + esc(p.name) + '">Forget</button></div>';
+      h += '<div class="muted">The game doesn\'t say where these are. Pick the spot once (hover the spots on the game\'s minimap to see their names; after picking, Map shows it, Forget if it is the wrong one). Or walk there once yourself: the bot remembers it the moment the quest step ticks. Then it walks there by itself, after the quest work nearby, and turns in / accepts on arrival.</div></fieldset>';
+      return h;
     },
     // Far trips: the sword master and the Master Field Cook, with the spot, the walk and when they run.
     farHtml() {
@@ -7447,7 +10301,7 @@
         .sort((a, b) => (a.secs || 0) - (b.secs || 0));
       const nl = nightLeft();
       const al = awayLeft();
-      const when = al ? '<b class="ok">away now</b>' : nl ? '<b class="ok">night window now</b>' : 'when you are away' + (S().farNight ? ' or at night (' + S().farNightFrom + ':00–' + S().farNightTo + ':00)' : '');
+      const when = al ? '<b class="ok">away now</b>' : nl ? '<b class="ok">night window now</b>' : farTripsAnyTime() ? 'once the quest work nearby is done' : 'when you are away' + (S().farNight ? ' or at night (' + S().farNightFrom + ':00–' + S().farNightTo + ':00)' : '');
       const rows = farGoals().map((g) => {
         const open = farGoalOpen(g);
         const secs = g.key && home ? wayTime(home, g) : NaN;
@@ -7459,7 +10313,7 @@
               ? '<span class="bad">pick the spot</span>'
               : g.reachedAt
                 ? 'visited ' + fmtWhen(g.reachedAt) + ', waiting for the quest'
-                : 'waits for ' + (S().farNight ? 'away mode or the night' : 'away mode');
+                : farTripsAnyTime() ? 'goes once the quest work nearby is done' : 'waits for ' + (S().farNight ? 'away mode or the night' : 'away mode');
         const sel =
           '<select data-goal="' + g.id + '"><option value="">' + (g.key ? '' : 'pick the spot…') + '</option>' +
           locs.map((l) => '<option value="' + esc(l.key) + '"' + (g.key === l.key ? ' selected' : '') + '>' + esc(locLabel(l.key)) + (isFinite(l.secs) ? ' · ' + fmtDur(Math.round(l.secs)) : '') + (home ? ' ' + compass(home, l) : '') + ' (' + l.x + ',' + l.y + ')</option>').join('') +
@@ -7580,7 +10434,9 @@
         return;
       }
       const from = queueEndPos(G.queue());
-      const quests = orderedQuests();
+      const worked = orderedQuests();
+      // v2.1.3: the repeatable quests that wait (off) are listed last, so they don't just vanish from the tab
+      const quests = worked.concat(((C.quests && C.quests.list) || []).filter((q) => worked.indexOf(q) < 0));
       const listMode = S().questOrderMode === 'list';
       // Same item wanted by several quests: show the total the bot is farming for.
       const totals = {};
@@ -7630,11 +10486,16 @@
             return '<div class="r">' + (r.solved ? '☑' : '☐') + ' ' + esc(r.info) + ' <span class="muted">' + note + '</span></div>';
           })
           .join('');
+        const blockedWhy = C.lastBlocked && C.lastBlocked.get(q.id); // v2.1.3
         const status = q.finishable
           ? '<b style="color:#2b6b1f">ready' + (q.employerName ? ' · turn in at ' + esc(q.employerName) : '') + '</b>'
-          : left.length === 1
-            ? '<b style="color:#9a5b00">1 thing left</b>'
-            : '';
+          : q.repeatable && !S().workRepeatable
+            ? '<span class="muted">repeatable: off (Settings → Quests)</span>'
+            : blockedWhy
+              ? '<span style="color:#a3261b" title="Its other steps wait; the energy goes to quests that can be finished">can\'t finish now: ' + esc(blockedWhy) + '</span>'
+              : left.length === 1
+                ? '<b style="color:#9a5b00">1 thing left</b>'
+                : '';
         return (
           '<div class="q"><div class="row"><label class="t"><input type="checkbox" data-q="' + q.id + '"' + (state.excludedQuests[q.id] ? '' : ' checked') + '> ' + (listMode ? qi + 1 + '. ' : '') + esc(q.title) + '</label>' +
           status +
@@ -7761,7 +10622,8 @@
         UI.gearHtml() +
         UI.num('helperAskEnergy', 'Ask for a quest item once farming it takes this much energy') +
         UI.num('helperDayMax', 'At most this much $ in orders a day') +
-        '<div class="muted">Orders go up when you are in your home town; what arrives is picked up there. Wearables above your level are not asked for.</div></fieldset>';
+        UI.num('helperSaveMax', 'Save cash for orders (kept out of the bank; 0 = none)') +
+        '<div class="muted">Orders go up when you are in your home town, paid from the cash you carry (the cheapest first); what arrives is picked up there. With "Save cash for orders" at 0, nothing is kept out of the bank: an order goes up when you happen to carry enough at a bank stop. To move an expensive piece, set it to that price for a while; player duels wait while the cash is carried. Wearables above your level are not asked for.</div></fieldset>';
     },
     // The daily meeting in the home town (same hour on both computers: stored in UTC, shown in your own time).
     meetHtml() {
@@ -7888,10 +10750,14 @@
       html +=
         '<fieldset><legend>Duels: risk vs reward</legend><div class="row">' + ['off', 'safe', 'balanced', 'bold', 'hunt'].map(riskBtn).join('') + '</div>' +
         (duelsOn && rk === 'hunt'
-          ? '<div><b>Hunt</b>: every player within ' + (duelWalkSecs() / 60) + ' min whose win chance is ' + huntPct() + '%+, checked every 3 minutes (XP is not compared with jobs). After a loss: 1 h pause.</div>' +
+          ? '<div><b>Hunt</b>: every player within ' + (duelWalkSecs() / 60) + ' min whose win chance is ' + huntPct() + '%+, checked every 3 minutes, also on long trips (XP is not compared with jobs), with up to $' + num(playerDuelCashMax()) + ' on you and HP ' + (Number(s.duelHuntHpPct) || 60) + '%+. After a loss: 1 h pause.</div>' +
             '<div>Today: ' + pdc + '/' + (Number(s.duelPlayersPerDay) || 0) + ' player · ' + ndc + '/' + (Number(s.duelNpcPerDay) || 0) + ' saloon NPC' + (paused > now() ? ' · <b>paused</b> until ' + fmtWhen(paused) : '') + '</div>'
           : '') +
-        UI.num('duelHuntPct', 'Hunt: least win chance (%)') + UI.num('duelHuntWalkMin', 'Hunt: walk at most (min)') + UI.num('duelPlayersPerDay', 'Player duels a day at most') +
+        UI.num('duelHuntPct', 'Hunt: least win chance (%)') + UI.num('duelHuntWalkMin', 'Hunt: walk at most (min)') + UI.num('duelHuntMaxCash', 'Hunt: duel with up to this much cash on you ($)') + UI.num('duelHuntHpPct', 'Hunt: duel from this much HP (%)') + UI.num('duelPlayersPerDay', 'Player duels a day at most') +
+        UI.num('duelEnergyPct', 'Duels use at most this % of the day\'s energy (0 = no limit)') +
+        UI.chk('duelSession', 'Duels as their own task: let the queue run empty, put the duel set on, then duel (the game won\'t change clothes while a duel is queued)') +
+        UI.num('duelNpcMin', 'The first this many NPC duels a day only need the win chance') + UI.num('duelGapMin', 'Minutes between duel sessions') +
+        '<div class="muted">Energy today: duels ' + duelEnergyToday() + ', jobs and construction ' + workEnergyToday() + '. Max energy is 100 whatever your skills (150 only with the "More energy" premium, nuggets: the bot never buys it), so the limit keeps most of it for quests and jobs. Quest fights and the 3 daily-order NPC duels don\'t count.</div>' +
         (duelsOn && rk === 'hunt'
           ? ''
           : duelsOn
@@ -7911,8 +10777,39 @@
       if (C.npcScan && C.npcScan.list.length)
         html += '<div class="muted" style="margin-top:4px">Saloon NPCs (' + fmtWhen(C.npcScan.at) + '): ' + C.npcScan.list.map((o) => esc(o.name) + ' lv ' + o.lv + ' ' + Math.round(o.j.p * 100) + '%' + (o.j.ok ? ' ✓' : '')).join(' · ') + '</div>';
       if (hist.length)
-        html += '<div style="margin-top:4px"><b>Last duels</b></div>' + hist.slice(-6).reverse().map((d) => '<div class="' + (d.won ? 'ok' : 'muted') + '"' + (d.won === false ? ' style="color:#a33"' : '') + '>' + fmtWhen(d.at) + ' ' + (d.kind === 'npc' ? 'NPC ' : '') + esc(d.name || '?') + ': ' + (d.won == null ? 'unclear' : d.won ? 'won' : 'lost') + (d.xp ? ', +' + d.xp + ' XP' : '') + (d.cash ? ', ' + (d.cash > 0 ? '+' : '-') + '$' + num(Math.abs(d.cash)) : '') + (d.buff ? ', buff' : '') + '</div>').join('');
+        html += '<div style="margin-top:4px"><b>Last duels</b></div>' + hist.slice(-6).reverse().map((d) => '<div class="' + (d.won ? 'ok' : 'muted') + '"' + (d.won === false ? ' style="color:#a33"' : '') + '>' + fmtWhen(d.at) + ' ' + (d.kind === 'npc' ? 'NPC ' : '') + esc(d.name || '?') + ': ' + (d.won == null ? 'unclear' : d.won ? 'won' : 'lost') + (d.xp ? ', +' + d.xp + ' XP' : '') + (d.cash ? ', ' + (d.cash > 0 ? '+' : '-') + '$' + num(Math.abs(d.cash)) : '') + (d.bounty ? ', bounty $' + num(d.bounty) : '') + (d.buff ? ', buff' : '') + '</div>').join('');
       html += '</fieldset>';
+
+      // v1.9.8: bounty hunting
+      {
+        const bs = C.bountyScan;
+        const wl = wantedList();
+        const req = state.bountyReq;
+        const bd = dayCount('bounties').n;
+        let b = '<fieldset><legend>Bounty hunting</legend>';
+        if (noDuels()) b += '<div class="muted">This character doesn\'t duel: no bounty hunting.' + (isHelperChar() && !S().noDuels ? ' (Update the helper script to 1.3.6: it switches duels on here.)' : '') + '</div>';
+        else {
+          b += UI.chk('bountyHunt', 'Hunt bounties: duel players on the Sheriff\'s wanted list') +
+            UI.num('bountyMin', 'Least bounty ($)') + UI.num('bountyWalkMin', 'Walk at most (min)') + UI.num('bountyMinPct', 'Least win chance (%)') + UI.num('bountyPerDay', 'Bounty duels a day at most');
+          b += '<div>' + (!s.bountyHunt
+            ? 'Off.'
+            : !s.duelPlayers || rk === 'off'
+            ? '<b>Waiting:</b> player duels are off (pick a risk level above).'
+            : 'On: today ' + bd + '/' + (Number(s.bountyPerDay) || 0) + (paused > now() ? ' · <b>paused</b> until ' + fmtWhen(paused) : '') + '. A wanted player within ' + bountyWalkSecs() / 60 + ' min with a bounty of $' + num(Number(s.bountyMin) || 0) + '+ and a win chance of ' + bountyPct() + '%+ is dueled; the best bounty × odds first. Same safety as player duels (cash banked, HP ' + s.duelMinHpPct + '%+, never your town or alliance, a loss pauses duels); they don\'t count against the player duels a day.') + '</div>';
+          b += '<div class="muted">Wanted list: ' + (req
+            ? 'read ' + (state.wanted && state.wanted.at ? fmtWhen(state.wanted.at) : '(again soon)') + ', ' + wl.length + ' player' + (wl.length === 1 ? '' : 's') + ' with a bounty (' + (req.by === 'watched' ? 'learned from your Sheriff window' : req.by === 'code' ? 'from the game\'s code' : 'found by trying') + ').'
+            : 'not read yet. If it stays like this: open your town\'s Sheriff and its bounties once, and the bot learns the list from that.' + (C.wantedErr ? ' <span title="' + esc(C.wantedErr) + '">(tried)</span>' : '')) + '</div>';
+          b += '<div class="row" style="margin-top:4px"><button data-a="bountyscan">Check the wanted list now</button>' + (bs ? '<span class="muted">checked ' + fmtWhen(bs.at) + '</span>' : '') + '</div>';
+          if (bs && bs.error) b += '<div class="muted">' + esc(bs.error) + '</div>';
+          if (bs && bs.rows.length)
+            b += '<table style="width:100%;border-collapse:collapse"><tr class="muted"><td>Wanted</td><td>Bounty</td><td>Duel lv</td><td>Win</td><td></td></tr>' +
+              bs.rows.map((o) => '<tr><td>' + esc(o.name) + (o.way ? ' <span class="muted">' + Math.max(1, Math.round(o.way / 60)) + ' min</span>' : '') + '</td><td>$' + num(o.bounty) + '</td><td>' + (o.dl || '–') + '</td><td>' + (o.p != null ? Math.round(o.p * 100) + '%' : '–') + '</td><td class="' + (o.ok ? 'ok' : 'muted') + '">' + esc(o.why) + '</td></tr>').join('') + '</table>';
+          else if (wl.length) b += '<div class="muted">' + wl.slice(0, 8).map((w) => esc(w.name || '#' + w.id) + ' $' + num(w.bounty)).join(' · ') + '</div>';
+          const bl = (state.bountyLog || []).slice(-5).reverse();
+          if (bl.length) b += '<div style="margin-top:4px"><b>Bounty duels</b></div>' + bl.map((x) => '<div class="' + (x.won ? 'ok' : 'muted') + '">' + fmtWhen(x.at) + ' ' + esc(x.name) + ' ($' + num(x.bounty) + '): ' + (x.won == null ? 'unclear' : x.won ? 'won' + (x.cash > 0 ? ', cash +$' + num(x.cash) : '') : 'lost') + '</div>').join('');
+        }
+        html += b + '</fieldset>';
+      }
 
       // The duel set: worn for every duel and (in Level up mode) while idle or asleep, when someone may challenge you.
       {
@@ -7949,7 +10846,7 @@
       if (!s.helperName) {
         html += '<div class="muted">No helper character is set up (that is optional). If you play a second character in the same town, put its name under "Items from your helper" on the Items tab and tick "Ask … for items": buy orders then go up at your home market for it to fill.</div>';
       } else if (isHelperChar()) {
-        html += '<div class="muted">This is the helper character: its helper script delivers into your main character\'s buy orders (its own panel shows them).</div>' + UI.meetHtml();
+        html += '<div class="muted">This is the helper character: its helper script delivers into the main character\'s buy orders (its own panel shows them).</div>' + UI.meetHtml();
       } else {
         const rows = tradeRows();
         const of = C.offers;
@@ -7965,10 +10862,46 @@
         if (got.length) html += '<div><b>Received</b></div>' + got.map((e) => '<div class="ok">' + fmtWhen(e.t) + ' ' + esc(e.text.replace(/^Received /, '')) + '</div>').join('');
       }
       html += '</fieldset>';
-      b.innerHTML = LT === 'duels' ? hDuels : LT === 'trades' ? html + (s.helperName ? UI.tradeNote() : '') : hLevel + hItems;
+      b.innerHTML = LT === 'duels' ? hDuels : LT === 'trades' ? html + UI.tradeNote() : hLevel + hItems;
     },
     tradeNote() {
-      return '<fieldset><legend>How the swap works</legend><div class="muted">Your main character posts a buy order at the home-town market for each piece (at the shop price, up to 4× when the game says "too low"; the money goes to ' + esc(S().helperName) + ', which sends it back). Only ' + esc(S().helperName) + '\'s helper fills them; your main character picks them up next time home. Items the game won\'t let on the market ("can\'t be sold") leave the list. Gear orders are paid from the cash you carry (that much is kept out of the bank) and don\'t count against "helper orders a day".</div></fieldset>';
+      return '<fieldset><legend>How the swap works</legend><div class="muted">the main character posts a buy order at the home-town market for each piece (at the shop price, up to 4× when the game says "too low"; the money goes to ' + esc(S().helperName) + ', which sends it back). Only ' + esc(S().helperName) + '\'s helper fills them; the main character picks them up next time home. Items the game won\'t let on the market ("can\'t be sold") leave the list. Gear orders are paid from the cash you carry (that much is kept out of the bank) and don\'t count against "helper orders a day".</div></fieldset>';
+    },
+    // v2.0.6: the one-time reskill box (Skills tab): pick the build, see every point it moves and the price, set your
+    // limit, Start (a confirm box repeats all of it). While it runs: how far it got, what it spent, Stop.
+    reskillBox(ov) {
+      const s = S();
+      const rs = state.reskill;
+      const opt = (k, v, l) => '<option value="' + v + '"' + (String(s[k]) === v ? ' selected' : '') + '>' + l + '</option>';
+      const per = Number(state.shamanCost) || 0;
+      let h = '<fieldset><legend>One-time reskill (shaman)</legend>';
+      if (rs && rs.status === 'running') {
+        const sh = state.shift && state.shift.reskill ? state.shift : null;
+        h += '<div><b>Running: ' + esc(reskillLabel(rs.build)) + '</b> · ' + rs.done + ' of ' + rs.total + ' points moved · $' + num(rs.spent) + ' of $' + num(rs.cap) + ' spent</div>';
+        h += '<div class="muted">' + (sh ? 'Day ' + sh.day + ': ' + (sh.status === 'semi' ? 'waiting for you at the shaman (Skill shift, below)' : esc(moveText(sh.from)) + ' → ' + esc(moveText(sh.to)) + ' once the queue is empty') : (Number(rs.nextAt) || 0) > now() ? 'Next day\'s points: ' + fmtWhen(rs.nextAt) : 'The first day\'s points are planned on the bot\'s next round (it has to be running).') + '</div>';
+        if (!s.autoSkills) h += '<div class="bad">Waiting: "Spend new skill points by myself" (above) is off.</div>';
+        h += '<div class="row"><button data-a="reskillstop">Stop the reskill</button></div></fieldset>';
+        return h;
+      }
+      if (rs) h += '<div class="muted">Last reskill (' + esc(reskillLabel(rs.build)) + ', ' + fmtWhen(rs.at) + '): ' + (rs.status === 'done' ? 'done' : rs.status === 'limit' ? 'paused at your limit' : 'stopped') + ', ' + rs.done + ' of ' + rs.total + ' points for $' + num(rs.spent) + ' of $' + num(rs.cap) + '.</div>';
+      const b = reskillBuild();
+      h += '<div class="row"><label>Build</label><select data-s="reskillBuild">' + opt('reskillBuild', 'auto', 'auto (now: ' + reskillLabel(b) + ')') + opt('reskillBuild', 'jobs', 'jobs & quests first (the default)') + opt('reskillBuild', 'balanced', 'balanced (more duel skills)') + '</select></div>';
+      h += '<div class="muted">' + (b === 'jobs'
+        ? 'About 60 % the skills of your best jobs per energy, your quest jobs, your crafting-material jobs and the next job worth opening; 15 % health, toughness, reflex (less HP lost at work, less sleeping); 10 % riding (long quest walks); 15 % duel skills. No fort battle skills. No skill raises energy itself: this gets more out of each energy point.'
+        : 'About 40 % ' + (noDuels() ? 'job' : duelStyle() + ' duel') + ' skills, 40 % the skills of your best XP and quest jobs, 20 % health, toughness, reflex. Duel skills are never lowered.') + (isHelperChar() && s.buildTown ? ' Construction stays (this character builds the town).' : '') + ' No point leaves a skill a key job needs to stay doable' + (s.shiftKeepWorked ? ', or a skill the jobs you work most use (they would get more dangerous)' : '') + '. Attribute points stay where they are; new ones go where the build says.</div>';
+      if (!ov) return h + '<div class="muted">Needs your skills (reading them…).</div></fieldset>';
+      if (!C.jobs) return h + '<div class="muted">Needs the job list (it loads with the bot, or open this tab with the game loaded).</div></fieldset>';
+      const p = reskillPlan(b);
+      const pnotes = p && p.notes && p.notes.length ? '<div class="muted">' + esc(p.notes.join('; ')) + '.</div>' : '';
+      if (!p || !p.total) return h + '<div class="ok">Nothing to move: your points already sit where this build wants them.</div>' + pnotes + '</fieldset>';
+      h += '<div><b>Moves ' + p.total + ' points:</b> ' + esc(moveText(p.from)) + ' → ' + esc(moveText(p.to)) + '</div>' + pnotes;
+      h += '<div class="muted">Price: ' + (per > 0 ? 'about $' + num(Math.round(per)) + ' a point at your last shaman use → at least ~$' + num(Math.round(per * p.total)) + ' for all ' + p.total + '. The shaman\'s price rises with each point and drops again over the days, so it can cost more; the bot checks the price after every point and stops before your limit.' : 'not known yet. The first day is one step for you in the shaman window, which shows the price before you press OK; the bot learns it from that.') + ' Dollars only, never nuggets or bonds.</div>';
+      h += UI.num('reskillPerDay', 'Points a day (0 = all at once)') + UI.num('reskillMaxCost', 'Dollar limit for the whole reskill');
+      const cap = Math.floor(Number(s.reskillMaxCost) || 0);
+      if (rs && (rs.status === 'limit' || rs.status === 'stopped') && rs.build === b) h += '<div class="row"><button data-a="reskillgo" class="go"' + (cap > rs.spent ? '' : ' disabled') + '>Go on (limit $' + num(cap) + ' in all)</button><span class="muted">' + (cap > rs.spent ? '' : 'set a limit above the $' + num(rs.spent) + ' spent') + '</span></div>';
+      h += '<div class="row"><button data-a="reskillstart" class="go"' + (cap > 0 ? '' : ' disabled') + '>' + (cap > 0 ? 'Start the reskill (at most $' + num(cap) + ')' : 'Set a dollar limit to start') + '</button></div>';
+      h += '<div class="muted">It moves the points a day at a time when the queue is empty (nothing queued is touched; no new tasks while the shaman works), keeps that cash out of the bank, and from then on puts new points into this build.</div>';
+      return h + '</fieldset>';
     },
     // Skills tab: your build (where new points go), your skills, and the shaman's plan for points in the wrong place.
     renderSkills(force) {
@@ -7999,10 +10932,11 @@
       const style = duelStyle();
       const opt = (k, v, l) => '<option value="' + v + '"' + (String(s[k]) === v ? ' selected' : '') + '>' + l + '</option>';
       let html =
+        (noDuels() ? '<div class="muted" style="margin-bottom:4px">This character doesn\'t duel' + (isHelperChar() ? ' (the helper; helper 1.3.6 switches duels on)' : '') + ': its points go to XP jobs and health.</div>' : '') +
         '<fieldset><legend>Your build</legend>' +
         UI.chk('autoSkills', 'Spend new skill points by myself (each level: 1 attribute, 3 skill points)') +
         '<div class="row"><label>New points go to</label><select data-s="skillFocus">' +
-        opt('skillFocus', 'balanced', 'balanced: duel skills, XP jobs and health') + opt('skillFocus', 'auto', 'auto: duel skills while duels are on, else XP jobs') + opt('skillFocus', 'duel', 'duel skills') + opt('skillFocus', 'xp', 'jobs with more XP') + opt('skillFocus', 'build', 'construction (town building)') +
+        opt('skillFocus', 'balanced', 'balanced: duel skills, XP jobs and health') + opt('skillFocus', 'jobs', 'jobs & quests first: job, quest, crafting skills, health, riding; duels after') + opt('skillFocus', 'auto', 'auto: duel skills while duels are on, else XP jobs') + opt('skillFocus', 'duel', 'duel skills') + opt('skillFocus', 'xp', 'jobs with more XP') + opt('skillFocus', 'build', 'construction (town building)') +
         '</select></div>' +
         '<div class="row"><label>Duel style</label><select data-s="duelStyle">' + opt('duelStyle', 'auto', 'auto (now: ' + style + ')') + opt('duelStyle', 'melee', 'melee (Vigor)') + opt('duelStyle', 'shooter', 'shooter (Shooting)') + '</select></div>' +
         '<div>Now: <b>' + focusLabel(focus) + '</b>' + (s.skillFocus === 'auto' ? ' <span class="muted">(auto)</span>' : '') + '.</div>';
@@ -8013,41 +10947,65 @@
         if (ov.freeA || ov.freeS) html += '<div class="row"><b>Unspent: ' + ov.freeA + ' attribute, ' + ov.freeS + ' skill points</b><button data-a="spendnow">Spend them now</button></div>';
       }
       html += '</fieldset>';
+      html += UI.reskillBox(ov);
 
+      // v1.9.7: your goals (the job list is read here too while the bot is stopped)
+      if (!C.jobs && !UI.skKick) {
+        UI.skKick = true;
+        loadJobs()
+          .catch(() => {})
+          .then(() => UI.renderSkills(true));
+      }
+      if (ov) {
+        const goals = skillGoals();
+        html += '<fieldset><legend>Your goals</legend>' + (goals.length ? goals.map((g) => '<div>• ' + esc(g.text) + '</div>').join('') : '<div class="muted">No goals yet (the job list loads with the bot).</div>') + '</fieldset>';
+      }
       // Skills by attribute
       html += '<fieldset><legend>Attributes and skills</legend>';
       if (!ov) html += '<div class="muted">' + (C.skillOvErr ? 'Could not read your skills: ' + esc(C.skillOvErr) : 'Reading your skills…') + '</div>';
       else {
-        const w = focus === 'duel' ? duelWeights() : {};
+        const w = focus === 'duel' || (focus === 'balanced' && !noDuels()) ? duelWeights() : {};
         const xt = focus === 'xp' ? xpUnlockTarget() : null;
         const attrs = ['strength', 'flexibility', 'dexterity', 'charisma'];
         html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">' + attrs.map((a) => {
           const sk = Object.keys(SKILL_ATTR).filter((k) => SKILL_ATTR[k] === a);
           return '<div><b>' + SKILL_NAME[a] + ' ' + (Number(ov.attrs[a]) || 0) + '</b>' + sk.map((k) => {
             const mark = w[k] ? ' <span class="ok">duel ×' + w[k] + '</span>' : xt && xt.skill === k ? ' <span class="ok">XP goal</span>' : k === 'build' && focus !== 'build' ? ' <span class="muted">not in your build</span>' : '';
-            return '<div>' + SKILL_NAME[k] + ' ' + (Number(ov.skills[k]) || 0) + mark + '</div>';
+            const pt = pointText(k, !!w[k]);
+            return '<div>' + SKILL_NAME[k] + ' ' + (Number(ov.skills[k]) || 0) + mark + (pt ? ' <span class="muted" title="what one more point does">' + esc(pt) + '</span>' : '') + '</div>';
           }).join('') + '</div>';
         }).join('') + '</div>';
         html += '<div class="row"><button data-a="skillsload">Refresh</button><span class="muted">read ' + fmtWhen(ov.at) + '; without item bonuses</span></div>';
       }
       html += '</fieldset>';
 
-      // The shaman
-      html += '<fieldset><legend>Shaman: move points already spent</legend>';
-      if (ov) {
-        const from = SKILL_ATTR[UI.shamanFrom] ? UI.shamanFrom : 'build';
-        const sp = shamanPlan(from, UI.shamanN);
-        const skOpts = Object.keys(SKILL_ATTR).map((k) => '<option value="' + k + '"' + (k === from ? ' selected' : '') + '>' + SKILL_NAME[k] + '</option>').join('');
-        html +=
-          '<div class="row"><label>Take points from</label><select data-f="shamanfrom">' + skOpts + '</select></div>' +
-          '<div>' + esc(SKILL_NAME[sp.skill]) + ' is ' + sp.val + ': ' + sp.fromAttr + ' of it comes from ' + esc(SKILL_NAME[SKILL_ATTR[sp.skill]]) + ' (stays), <b>' + sp.placed + '</b> are points put there.</div>' +
-          '<div class="row"><label>How many to move</label><input type="number" min="0" max="' + sp.placed + '" data-f="shamann" value="' + sp.n + '"></div>' +
-          (sp.n > 0
-            ? '<div><b>Plan:</b> take ' + sp.n + ' from ' + esc(SKILL_NAME[sp.skill]) + ', put ' + Object.keys(sp.to).map((k) => sp.to[k] + ' in ' + esc(SKILL_NAME[k])).join(', ') + ' <span class="muted">(' + (sp.focus === 'duel' ? style + ' duel build' : 'XP jobs') + ')</span>.</div>'
-            : '<div class="muted">Nothing to move from ' + esc(SKILL_NAME[sp.skill]) + '.</div>') +
-          '<div class="row"><button data-a="shaman">Open the shaman</button><button data-a="spendnow">Spend free points now</button></div>' +
-          '<div class="muted">In the shaman window: click ' + esc(SKILL_NAME[sp.skill]) + ' down by ' + sp.n + ' and confirm. You can put the points back yourself as in the plan, or leave them free: the bot spends free points on your build within 20 minutes, or at once with "Spend free points now". The shaman charges dollars, more the more points you move, and the price drops again over the following days, so a few at a time is cheaper. Points from attributes and items can\'t be moved. Copy diagnostics after one use: then a later version can do the shaman part by itself.</div>';
+      // v1.9.7: the shaman shift
+      html += '<fieldset><legend>Skill shift (shaman)</legend>';
+      html += UI.chk('shamanAuto', 'Plan shifts by myself: points out of skills nothing uses, into skills that help duels and jobs');
+      html += UI.chk('shiftKeepWorked', 'Never lower a skill the jobs I work most use (fewer labor points there = more danger, more HP lost)');
+      html +=
+        '<div class="row"><label>Doing the shift</label><select data-s="shamanRun">' + opt('shamanRun', 'auto', 'automatic (the bot calls the shaman, dollars only)') + opt('shamanRun', 'semi', 'semi-automatic (it opens the shaman, you click, it puts the points back)') + '</select></div>' +
+        UI.num('shamanMaxPoints', 'Points per shift') + UI.num('shamanMaxCost', 'Dollars per shift at most') + UI.num('shamanEveryH', 'Hours between shifts');
+      const tpl = state.shamanTpl && !state.shamanTpl.bad ? state.shamanTpl : null;
+      const ct = !tpl ? shamanTpl() : null;
+      html += '<div class="muted">The game\'s shaman request: ' + (state.shamanNoAuto ? '<span class="bad">' + esc(state.shamanNoAuto) + ' (semi-automatic only)</span>' : tpl ? '<span class="ok">learned</span>' : ct ? (ct.ok ? '<span class="ok">read from the game\'s code, tested</span>' : 'read from the game\'s code (the first shift tests it with one point)') : 'not known yet: the first shift is semi-automatic, then it is learned') + (state.shamanCost ? ' · last price ~$' + num(Math.round(state.shamanCost)) + ' a point' : '') + '</div>';
+      const sh = state.shift;
+      if (sh) {
+        html += '<div><b>Queued' + (sh.status === 'semi' ? ', waiting for you' : sh.status === 'freed' ? ', freed: putting the points back' : '') + ':</b> ' + esc(moveText(sh.from) || '—') + ' → ' + esc(moveText(sh.to) || '—') + ' <span class="muted">(' + (sh.reskill ? 'one-time reskill, day ' + sh.day : sh.by === 'auto' ? 'planned by the bot' : 'by you') + ', ' + fmtWhen(sh.at) + ')</span></div>';
+        if (sh.status === 'semi') html += '<div class="muted">In the game: Skills → the shaman (Indian symbol): lower ' + esc(moveText(sh.from)) + ', press OK. The bot puts the points into ' + esc(moveText(sh.to)) + ' within minutes.</div>';
+        html += '<div class="row"><button data-a="shiftnow">Do it now</button><button data-a="shaman">Open the shaman</button><button data-a="shiftcancel">' + (sh.reskill ? 'Stop the reskill' : 'Cancel the shift') + '</button></div>';
+      } else if (reskillOn()) {
+        html += '<div class="muted">The one-time reskill (above) runs: the bot plans no shifts of its own until it ends.</div>';
+      } else if (ov) {
+        const p = shiftPlan(Number(s.shamanMaxPoints) || 5);
+        if (p && p.total) {
+          html += '<div><b>Suggested:</b> ' + esc(moveText(p.from)) + ' → ' + esc(moveText(p.to)) + ' <span class="muted">(' + p.gap + ' points sit in skills that help neither your duels nor your jobs' + (p.notes.length ? '; ' + esc(p.notes.join('; ')) : '') + ')</span></div>';
+          html += '<div class="row"><button data-a="shiftqueue">Queue this shift</button><button data-a="shiftnow">Queue and do it now</button><button data-a="shaman">Open the shaman</button></div>';
+        } else html += '<div class="muted">Nothing worth moving: your points sit where they help.' + (p && p.notes.length ? ' (' + esc(p.notes.join('; ')) + ')' : '') + '</div>';
+        if (state.shiftLast && s.shamanAuto) html += '<div class="muted">Next automatic look: ' + fmtWhen((Number(state.shiftLast) || 0) + Math.max(1, Number(s.shamanEveryH) || 24) * 3600000) + '</div>';
       } else html += '<div class="muted">Needs your skills (above).</div>';
+      if ((state.shiftLog || []).length) html += '<div class="muted">Last shifts: ' + state.shiftLog.slice(0, 4).map((x) => fmtWhen(x.at) + ' ' + esc(x.text)).join(' · ') + '</div>';
+      html += '<div class="muted">' + (focus === 'jobs' && !noDuels() ? 'Jobs & quests build: duel skills over their share can move too' : 'Duel skills are never lowered') + (noDuels() ? ' (this character doesn\'t duel, so they count only where jobs use them)' : '') + ', and no point leaves a skill if one of your best XP jobs, a quest job or a queued job would drop out of reach. The shaman is paid in dollars only; nuggets and bonds are never used. Its price rises with each point and drops again over the days, so the bot moves a few at a time.</div>';
       html += '</fieldset>';
       b.innerHTML = html;
     },
@@ -8108,7 +11066,8 @@
             ? (S().craftForProfit ? 'Crafting for profit is on: ' : 'Turn on "Craft for profit" below: ') + bestCraft.n + '× ' + esc(bestCraft.r.productName) + ' sells for $' + num(bestCraft.profit) + ' more each than its ingredients.'
             : 'Nothing you can make now sells for more than its ingredients' + (crafts.some((e) => e.skill > 0 && e.n > 0) ? ', but some still raise your skill (Craft switch in Settings).' : '.');
       const sc = C.duelScan;
-      const bountyNote = sc && sc.bounties ? sc.bounties + ' player' + (sc.bounties > 1 ? 's' : '') + ' nearby with a bounty on them (counted as $ in the odds).' : 'No bounties seen in the opponent list' + (C.opKeys ? '' : ' (the list is read when duels look for opponents)') + '. If the game shows one there, send Copy diagnostics ("opKeys") so I can read it.';
+      const wl0 = wantedList();
+      const bountyNote = wl0.length ? 'Wanted list: ' + wl0.length + ' player' + (wl0.length > 1 ? 's' : '') + ' with a bounty (top $' + num(wl0[0].bounty) + '); bounty hunting is ' + (S().bountyHunt && !noDuels() ? 'on' : 'off') + ' (Duels tab).' : sc && sc.bounties ? sc.bounties + ' player' + (sc.bounties > 1 ? 's' : '') + ' nearby with a bounty on them (counted as $ in the odds).' : 'No bounties seen in the opponent list' + (C.opKeys ? '' : ' (the list is read when duels look for opponents)') + '. If the game shows one there, send Copy diagnostics ("opKeys") so I can read it.';
       b.innerHTML =
         '<fieldset><legend>Best use of your energy</legend><div class="now">' + v.text + '</div>' +
         '<div class="muted">Now: ' + esc(v.doing) + '.</div>' +
@@ -8208,6 +11167,7 @@
       const prof = G.professionId();
       html += '<fieldset><legend>Crafting' + (prof ? ': ' + (PROFESSION[prof] || 'profession ' + prof) + ', skill ' + (C.craft ? C.craft.skill : G.professionSkill()) + (C.craft && C.craft.maxSkill ? ' / ' + C.craft.maxSkill : '') : '') + '</legend>';
       html += UI.chk('autoCraft', 'Craft learned recipes that still raise my skill, as soon as the materials are there (never with items a quest needs)');
+      html += UI.chk('craftWhenIdle', 'Quests all waiting: crafting materials first, then the XP grind'); // v2.1.4
       html += UI.num('craftBatch', 'Gather materials for this many crafts of each');
       html += UI.num('craftSharePct', 'While quests have work, use up to this % of the queue for crafting materials');
       if (!prof) html += '<div class="muted">You have no profession yet.</div>';
@@ -8262,6 +11222,15 @@
           ? '<div class="muted">' + (s.autoSell ? 'Will sell:' : 'Would sell (when switched on):') + '</div>' + sell.slice(0, 25).map((x) => '<div class="row"><span style="flex:1">' + x.count + '× ' + esc(x.name) + ' <span class="muted">~$' + num(x.count * x.price) + '</span></span><button data-a="keep" data-b="' + x.base + '" title="Never sell this">Keep</button></div>').join('')
           : '<div class="muted">Nothing to sell right now.</div>';
       } else html += '<div class="muted">The bag list is not available yet (open your inventory once).</div>';
+      // v1.9.7: spare clothes and weapons
+      html += '<div style="margin-top:4px"><b>Spare clothes and weapons</b></div><div class="row"><label>Sell them</label><select data-s="sellSpareGear"><option value="market"' + (s.sellSpareGear === 'market' ? ' selected' : '') + '>on the market for everyone (price filled in), else the shop</option><option value="shop"' + (s.sellSpareGear === 'shop' ? ' selected' : '') + '>to the shop</option><option value="off"' + (s.sellSpareGear === 'off' ? ' selected' : '') + '>never</option></select></div>';
+      if (s.sellSpareGear !== 'off') {
+        const sg = gearSellCandidates(true);
+        html += sg.length
+          ? sg.slice(0, 12).map((x) => '<div class="row"><span style="flex:1">' + x.count + '× ' + esc(x.name) + ' <span class="muted">' + esc(x.why) + ' · shop pays $' + num(x.count * x.price) + (x.ready ? '' : ' · sold after ' + Math.max(Number(s.spareHoldDays) || 0, isHelperChar() ? 3 : 0) + ' day(s)') + '</span></span><button data-a="keep" data-b="' + x.base + '" title="Never sell this">Keep</button></div>').join('')
+          : '<div class="muted">No spare clothes or weapons: extra copies and older pieces no set uses show up here.</div>';
+        html += '<div class="muted">Kept: what you wear, your saved clothes, presets, the duel / adventure / construction sets, the best clothes for your jobs, quest items, set pieces and gear above your level. Market price: just under the cheapest offer, never under what the shop pays plus the fee.</div>';
+      }
       // Market: what it would buy for quests, buy orders and listings, today's spending.
       const buy = questBuyList();
       html += '<div style="margin-top:4px"><b>Market</b> <span class="muted">(home town; spent today $' + num(dayCount('market').n) + ' of $' + num(s.marketDayMax) + ')</span></div>';
@@ -8374,7 +11343,10 @@
         ['recruitTown', 'Town invites'],
         ['waitForMyTasks', 'Wait for my tasks'],
       ];
+      const prof = (k, l) => '<option value="' + k + '"' + (s.levelProfile === k ? ' selected' : '') + '>' + l + '</option>';
       b.innerHTML =
+        '<fieldset><legend>Profile</legend><div class="row"><label>Defaults for</label><select data-s="levelProfile">' + prof('auto', 'auto (by level; 40+ from level 40)') + prof('starter', 'under level 40') + prof('veteran', 'level 40 and up') + '</select></div>' +
+        '<div class="muted">Now: ' + esc(state.profile === 'kept' ? 'your own settings (from before profiles)' : PROFILES[state.profile] ? PROFILES[state.profile].label : 'not set yet') + '. Picking one sets duels, crafting-when-idle, the duel energy share and the buying limits to its defaults (the rest stays).</div></fieldset>' +
         '<fieldset><legend>Main switches</legend><div class="grid2">' +
         sw.map((t) => '<label><input type="checkbox" data-s="' + t[0] + '"' + (s[t[0]] ? ' checked' : '') + '> ' + t[1] + '</label>').join('') +
         '</div><div class="muted">Quest work first, the XP grind as the backup. The sections below hold the limits.</div></fieldset>' +
@@ -8384,10 +11356,12 @@
           num('nearWalkMin', 'Walks longer than this count double (min; away mode lifts it)') +
           num('questAreaMin', 'Finish the area first: the area is this walk around the quest giver (min)') +
           num('questRefreshMin', 'Re-read the quest log every (min)') +
-          chk('acquireRepeatable', 'Also pick up repeatable quests') +
+          chk('acquireRepeatable', 'Also pick up repeatable quests') + chk('workRepeatable', 'Work on the repeatable quests I have (off: they wait; finished ones are still turned in)') +
           chk('wakeMySleeps', 'Wake me from a sleep I queued myself (at the wake levels)') +
           num('wayWorkMin', 'Jobs on the way: up to this many minutes per trip') +
-          chk('farNight', 'Far trips (sword master, Master Field Cook) also at night') +
+          '<div class="row"><label>Far trips (sword master, Master Field Cook)</label>' + sel('farTrips', [['always', 'any time, once the quest work nearby is done'], ['away', 'only when I am away or at night']]) + '</div>' +
+          chk('questFights', 'Fight quest NPCs ("Defeat X", "Lose against X") from the saloon\'s duel list') +
+          chk('farNight', 'Far trips also at night (with "only when I am away")') +
           num('farNightFrom', '...from (hour, 0–23)') +
           num('farNightTo', '...to (hour, 0–23)')) +
         sec('queue', 'Queue, travel and XP backup', num('queueSlots', 'Tasks to keep queued (0 = all the game allows, ' + (G.ready() ? G.queueLimit() : 4) + ' now)') +
@@ -8603,6 +11577,11 @@
         if (Array.isArray(state.tripQueue)) state.tripQueue.splice(i, 1);
       } else if (a === 'farmmode') {
         const m = t.dataset.m;
+        if (m !== 'quests' && helperKeepsQuests()) {
+          log(S().helperName + ' stays on quests (its helper keeps it there): quest work and long walks first, the XP grind while quests wait, duels along the way.', 'warn');
+          UI.renderBody();
+          return;
+        }
         S().farmMode = m;
         if (m === 'quests') state.farmUntil = 0;
         log(m === 'quests' ? 'Farm: back to quests.' : 'Farm: ' + (m === 'xp' ? 'XP' : 'money') + ' farming' + (state.farmUntil > now() ? ' until ' + fmtWhen(state.farmUntil) : ' until you switch back') + '. The jobs already queued finish first.', 'good');
@@ -8614,6 +11593,52 @@
       } else if (a === 'shaman') {
         const w = openShaman();
         log(w ? 'Opened the game\'s ' + w + ': the shaman is the Indian symbol in the skills window.' : "Couldn't open the skills window by itself: open Skills in the game and click the Indian symbol (the shaman).", w ? 'good' : 'warn');
+        return;
+      } else if (a === 'shiftqueue' || a === 'shiftnow') {
+        if (!state.shift && !queueShift(shiftPlan(Number(S().shamanMaxPoints) || 5), 'you')) {
+          log('Nothing worth moving at the shaman right now.');
+          return;
+        }
+        if (a === 'shiftnow') {
+          if (state.shift.status === 'semi') state.shift.status = 'queued';
+          C.shiftWait = 0;
+          maybeShift()
+            .catch((e) => log('Skill shift: ' + e.message, 'warn'))
+            .then(() => UI.renderSkills(true));
+        } else UI.renderSkills(true);
+        return;
+      } else if (a === 'shiftcancel') {
+        if (state.shift && state.shift.reskill) stopReskill('you stopped it');
+        else if (state.shift) endShift('Skill shift cancelled.', 'warn');
+        UI.renderSkills(true);
+        return;
+      } else if (a === 'reskillstart' || a === 'reskillgo') {
+        // v2.0.6: the one-time reskill: a confirm box with every point it moves and the most it may cost.
+        const s = S();
+        const cap = Math.floor(Number(s.reskillMaxCost) || 0);
+        const rs = state.reskill;
+        const b = a === 'reskillgo' && rs ? rs.build : reskillBuild();
+        const p = a === 'reskillgo' && rs ? shiftPlan(9999, rs.build, rs.w) : reskillPlan(b);
+        if (!p || !p.total) {
+          log('One-time reskill: nothing to move right now.');
+          UI.renderSkills(true);
+          return;
+        }
+        const per = Number(state.shamanCost) || 0;
+        const spent = a === 'reskillgo' && rs ? Number(rs.spent) || 0 : 0;
+        const ask =
+          'One-time reskill to the "' + reskillLabel(b) + '" build.\n\n' +
+          'Moves ' + p.total + ' skill points:\n' + moveText(p.from) + '\n→ ' + moveText(p.to) + '\n\n' +
+          'Paid at the shaman in DOLLARS only (never nuggets or bonds), ' + reskillPaceText() + ', at most $' + num(cap) + ' in all' + (spent ? ' ($' + num(spent) + ' of it already spent)' : '') + '.\n' +
+          (per > 0 ? 'Last price: about $' + num(Math.round(per)) + ' a point; it rises with each point, and the bot stops before your limit.' : 'Price not known yet: the first day is one step for you in the shaman window, which shows the price before you press OK.') + '\n\nStart?';
+        if (typeof confirm === 'function' && !confirm(ask)) return;
+        const err = a === 'reskillgo' ? resumeReskill(cap) : startReskill(b, cap);
+        if (err) log('One-time reskill: ' + err + '.', 'warn');
+        UI.renderSkills(true);
+        return;
+      } else if (a === 'reskillstop') {
+        stopReskill('you stopped it');
+        UI.renderSkills(true);
         return;
       } else if (a === 'skillsload') {
         loadSkillOverview(true).then(() => UI.renderSkills(true)).catch(() => {});
@@ -8653,6 +11678,17 @@
           UI.renderLevel(true);
         }).catch((e) => {
           C.duelScanErr = 'Could not check: ' + e.message;
+          UI.renderLevel(true);
+        });
+        return;
+      } else if (a === 'bountyscan') {
+        (async () => {
+          await readWanted(true);
+          const mine = myDuelLevel();
+          if (mine && wantedList().length) await scanBounties(mine);
+          else C.bountyScan = { at: now(), mine, wanted: wantedList().length, rows: [], pick: null, error: !mine ? "the game doesn't show your duel level here" : state.bountyReq ? 'No one on the wanted list right now.' : "Couldn't read the wanted list yet: open your town's Sheriff and its bounties once." };
+        })().then(() => UI.renderLevel(true)).catch((e) => {
+          C.bountyScan = { at: now(), rows: [], error: 'Could not check: ' + e.message };
           UI.renderLevel(true);
         });
         return;
@@ -8713,6 +11749,11 @@
         return;
       } else if (a === 'wishadd') {
         const f = UI.readForm();
+        // v2.0.5: an empty name box: a hint, not a log line per click (live: 20 lines in 10 seconds).
+        if (!String(f.wishname || '').trim()) {
+          G.message('Wish list: type an item name (or its id) in the box first.', 'hint');
+          return;
+        }
         const base = findItemBase(f.wishname);
         const count = Math.max(1, Math.round(Number(f.wishcount) || 0));
         if (!base) {
@@ -8728,6 +11769,26 @@
         delete helperWishes()[t.dataset.b];
         save();
         UI.renderItems();
+        return;
+      } else if (a === 'cmdrun') {
+        UI.runCmdBox();
+        return;
+      } else if (a === 'placemap' || a === 'placeforget') {
+        // v2.1.3: places your quests ask for
+        const name = t.dataset.place || '';
+        if (a === 'placeforget') {
+          setPlace(name, '');
+          UI.renderStatus(true);
+          save();
+          return;
+        }
+        const sel = t.parentNode && t.parentNode.querySelector('select[data-place]');
+        const pl = (state.places || {})[name.toLowerCase()];
+        const ql = (C.map && C.map.questLocs) || {};
+        const k = sel && sel.value;
+        const pt = k && Array.isArray(ql[k]) && Array.isArray(ql[k][0]) ? { x: Number(ql[k][0][0]), y: Number(ql[k][0][1]) } : pl;
+        if (!pt || !pt.x) log('Pick a spot first, then press Map.', 'warn');
+        else if (!showOnMap(pt.x, pt.y)) log('Could not move the game map; the spot is at ' + pt.x + ',' + pt.y + '.', 'warn');
         return;
       } else if (a === 'farmap') {
         const g = farGoals().find((x) => x.id === t.dataset.g);
@@ -8814,6 +11875,13 @@
         UI.renderChain();
         return;
       }
+      if (t.dataset.place != null && t.tagName === 'SELECT') {
+        // v2.1.3: you picked the minimap spot of a place a quest asks for
+        if (t.value) setPlace(t.dataset.place, t.value);
+        save();
+        UI.renderStatus(true);
+        return;
+      }
       if (t.dataset.goal) {
         const g = farGoals().find((x) => x.id === t.dataset.goal);
         const ql = (C.map && C.map.questLocs) || {};
@@ -8854,10 +11922,17 @@
       else if (t.type === 'number') S()[k] = Number(t.value);
       else S()[k] = t.value;
       if (k === 'helperName') S()[k] = String(t.value).trim();
+      if (k === 'levelProfile') {
+        const kind = t.value === 'auto' ? (G.level() >= 40 ? 'veteran' : 'starter') : t.value;
+        applyProfile(kind, 'you picked it');
+        UI.renderSettings();
+      }
       if (k === 'tickSeconds') restartTimer();
       if (k === 'duelSkills' || k === 'adventureSkills' || k === 'buildSkills' || k === 'gearNormal' || k === 'duelStyle') C.sets = null;
-      if (k === 'skillFocus' || k === 'duelStyle' || k === 'autoSkills') UI.renderSkills(true);
+      if (k === 'skillFocus' || k === 'duelStyle' || k === 'autoSkills' || /^shaman/.test(k) || /^reskill/.test(k)) UI.renderSkills(true);
+      if (k === 'sellSpareGear') UI.renderItems();
       if (k === 'duelHuntPct' || k === 'duelHuntWalkMin') C.pduelWait = 0;
+      if (/^bounty/.test(k)) C.bountyWait = 0;
       if (k === 'buildKey' || k === 'buildPay') {
         if (C.build) C.build.at = 0;
         loadBuild(true).then(() => UI.renderItems()).catch((e) => log('Could not read the town hall: ' + e.message, 'warn'));
@@ -8879,6 +11954,187 @@
     timer = setInterval(tick, Math.max(3, Number(S().tickSeconds) || 6) * 1000);
   }
 
+  // ---------------------------------------------------------------- v2.1.4: commands (for you, or an assistant you let play)
+  // A box on the Status tab (and window.TWAF.cmd('...')): one command, the answer below it. Reading (status, quests,
+  // log, places, energy), start / stop, a short list of safe settings, places, skipping quests, the one-time reskill
+  // with a dollar limit. Money limits only go DOWN here (raise them yourself in Settings); nuggets and bonds are never
+  // touched by anything. Every command is written to the log, so you see what was typed.
+  const CMD_SETS = {
+    farmmode: { key: 'farmMode', vals: ['quests', 'xp', 'money'] },
+    duelrisk: { key: 'duelRisk', vals: ['off', 'safe', 'balanced', 'bold', 'hunt'] },
+    build: { key: 'skillFocus', vals: ['balanced', 'jobs', 'duel', 'xp', 'build'] },
+    duels: { key: 'noDuels', bool: true, invert: true },
+    duelenergy: { key: 'duelEnergyPct', num: [0, 100] },
+    repeatable: { key: 'workRepeatable', bool: true, also: 'acquireRepeatable' },
+    crafting: { key: 'autoCraft', bool: true },
+    craftwhenidle: { key: 'craftWhenIdle', bool: true },
+    buying: { key: 'marketBuyQuest', bool: true },
+    buymax: { key: 'marketBuyMax', num: [0, 1e9], downOnly: true },
+    daymax: { key: 'marketDayMax', num: [0, 1e9], downOnly: true },
+    wakeenergy: { key: 'questWakeEnergy', num: [0, 150] },
+    jobitems: { key: 'jobBoostItems', bool: true },
+  };
+  const CMD_HELP = [
+    'status                      what it is doing, energy, HP, cash, queue, quests',
+    'quests                      every open quest and what it still needs (or why it cannot be finished)',
+    'log [n]                     the last n log lines (default 15)',
+    'energy                      energy used today by duels and by jobs',
+    'places                      the places quests ask for, and the minimap spots (numbers) to pick from',
+    'place <name> = <number>     that minimap spot is that place (e.g. place Ghost town = 22)',
+    'place <name> forget         forget it again',
+    'skip <words> / unskip <words>   leave a quest out / take it back (title words)',
+    'set <name> <value>          ' + Object.keys(CMD_SETS).join(', ') + ' (buymax / daymax only lower)',
+    'reskill                     what the one-time reskill would move, and the price',
+    'reskill <dollars>           start it with that limit for the whole reskill (only with the owner\'s number)',
+    'reskill stop                stop it',
+    'start / stop                the bot on or off',
+  ];
+  const onOff = (v) => (/^(on|yes|true|1)$/i.test(v) ? true : /^(off|no|false|0)$/i.test(v) ? false : null);
+  function statusText() {
+    const q = G.queue();
+    const rs = state.reskill;
+    const blocked = C.lastBlocked ? C.lastBlocked.size : 0;
+    const ready = C.quests ? C.quests.list.filter((x) => x.finishable).length : 0;
+    const unknown = C.quests && C.map ? unknownPlaces().map((u) => u.name) : [];
+    const warn = state.log.filter((l) => l.l === 'warn' || l.l === 'error').slice(-3).map((l) => l.t + ' ' + l.m);
+    const me = typeof Character !== 'undefined' && Character.name ? strip(Character.name) : '';
+    return [
+      'TW AutoFarm ' + VERSION + (me ? ' · ' + me : '') + ' · level ' + G.level() + ' · ' + (state.running ? 'running' : 'STOPPED'),
+      'Energy ' + G.energy() + '/' + G.maxEnergy() + ' · HP ' + G.health() + '/' + G.maxHealth() + ' · cash $' + num(G.cash()),
+      'Queue ' + q.length + '/' + queueSlots() + (q.length ? ': ' + q.map((t) => (tType(t) === 'job' ? G.jobName(tJobId(t)) : tType(t))).join(', ') : ''),
+      'Now: ' + (lastPlanText || '—'),
+      'Farm: ' + farmMode() + ' · duels: ' + (noDuels() ? 'off' : riskKey()) + ' (at most ' + (Number(S().duelEnergyPct) || 0) + ' % of the day\'s energy; today duels ' + duelEnergyToday() + ', jobs ' + workEnergyToday() + ')',
+      'Build: ' + focusLabel(skillFocusNow()) + (rs ? ' · reskill ' + rs.status + ' ' + rs.done + '/' + rs.total + ' points, $' + num(rs.spent) + ' of $' + num(rs.cap) : ''),
+      'Quests: ' + (C.quests ? C.quests.list.length + '/' + (C.quests.capacity || 30) : '?') + ' · ready to turn in ' + ready + ' · can\'t be finished now ' + blocked + (S().workRepeatable ? '' : ' · repeatable quests off'),
+      unknown.length ? 'Places nobody knows yet: ' + unknown.join(', ') + ' (command: places)' : 'Places: all known',
+      'Money: quest items no job gives bought up to $' + num(S().marketBuyMax) + ' each, $' + num(S().marketDayMax) + ' a day' + (S().marketBuyQuest ? '' : ' (buying off)'),
+      warn.length ? 'Last warnings:\n  ' + warn.join('\n  ') : 'No warnings lately.',
+    ].join('\n');
+  }
+  function questsText() {
+    if (!C.quests) return 'The quest log is not read yet (the bot reads it when running).';
+    return C.quests.list
+      .map((x) => {
+        const open = x.reqs.filter((r) => !(r.kind === 'item' ? G.bagCount(r.itemId) >= (r.count || 1) : r.solved)).map((r) => r.info);
+        const st = x.finishable ? 'READY to turn in' : x.repeatable && !S().workRepeatable ? 'repeatable: off' : state.excludedQuests[x.id] ? 'skipped' : C.lastBlocked && C.lastBlocked.get(x.id) ? 'can\'t finish now: ' + C.lastBlocked.get(x.id) : open.length + ' left';
+        return '- ' + x.title + ': ' + st + (open.length && !x.finishable ? ' [' + open.join('; ') + ']' : '');
+      })
+      .join('\n');
+  }
+  function placesText() {
+    const home = G.homeTown();
+    const ql = (C.map && C.map.questLocs) || {};
+    const spots = Object.keys(ql)
+      .map((k) => {
+        const pt = Array.isArray(ql[k]) && Array.isArray(ql[k][0]) ? ql[k][0] : null;
+        return pt ? { k, x: Number(pt[0]), y: Number(pt[1]) } : null;
+      })
+      .filter(Boolean)
+      .map((o) => '  ' + o.k + ': ' + locLabel(o.k) + ' (' + o.x + ',' + o.y + ')' + (home ? ' · ' + fmtDur(Math.round(wayTime(home, o))) + ' ' + compass(home, o) + ' from home' : ''));
+    const unknown = C.quests ? unknownPlaces() : [];
+    const known = Object.values(state.places || {}).filter((p) => p && (p.byYou || p.learned));
+    return (
+      (unknown.length ? 'Not known yet:\n' + unknown.map((u) => '  ' + u.name + ' (for ' + u.quests.join(', ') + ')').join('\n') : 'Every place your quests ask for is known.') +
+      (known.length ? '\nKnown:\n' + known.map((p) => '  ' + p.name + ' (' + p.x + ',' + p.y + ', ' + (p.byYou ? 'picked' : 'learned') + ')').join('\n') : '') +
+      '\nMinimap spots (number: name, place, walk from home):\n' + (spots.join('\n') || '  (the map is not read yet)')
+    );
+  }
+  async function runCommand(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return 'Type a command; "help" lists them.';
+    const m = text.match(/^(\S+)\s*(.*)$/);
+    const cmd = m[1].toLowerCase();
+    const arg = m[2].trim();
+    if (!/^(help|status|quests|log|energy|places)$/.test(cmd)) log('Command: ' + text, 'good');
+    try {
+      if (cmd === 'help' || cmd === '?') return CMD_HELP.join('\n');
+      if (cmd === 'status') return statusText();
+      if (cmd === 'quests') {
+        try {
+          await loadQuests(false);
+        } catch (e) {
+          /* the last one read */
+        }
+        return questsText();
+      }
+      if (cmd === 'log') {
+        const n = Math.max(1, Math.min(80, Number(arg) || 15));
+        return state.log.slice(-n).map((l) => l.t + ' ' + l.m).join('\n');
+      }
+      if (cmd === 'energy') return 'Today: duels ' + duelEnergyToday() + ' energy, jobs and construction ' + workEnergyToday() + '. Duels may use at most ' + (Number(S().duelEnergyPct) || 0) + ' % (0 = no limit). Max energy ' + G.maxEnergy() + ' (100 for everyone; 150 only with the "More energy" premium).';
+      if (cmd === 'places') return placesText();
+      if (cmd === 'start' || cmd === 'stop') {
+        setRunning(cmd === 'start');
+        return cmd === 'start' ? 'Started.' : 'Stopped.';
+      }
+      if (cmd === 'place') {
+        const f = arg.match(/^(.+?)\s+forget$/i);
+        if (f) return setPlace(f[1].trim(), '') ? 'Forgot where ' + f[1].trim() + ' is.' : 'No such place.';
+        const pm = arg.match(/^(.+?)\s*=\s*(\S+)$/);
+        if (!pm) return 'Use: place <name> = <spot number> (see "places").';
+        if (!C.map) await loadMap();
+        return setPlace(pm[1].trim(), pm[2]) ? pm[1].trim() + ' is now minimap spot ' + pm[2] + '. The bot walks there for the quests that ask for it.' : 'No minimap spot ' + pm[2] + ' (see "places").';
+      }
+      if (cmd === 'skip' || cmd === 'unskip') {
+        if (!arg) return 'Use: ' + cmd + ' <words from the quest title>.';
+        const w = arg.toLowerCase();
+        const hits = ((C.quests && C.quests.list) || []).filter((x) => x.title.toLowerCase().includes(w));
+        if (!hits.length) return 'No open quest has "' + arg + '" in its title.';
+        for (const x of hits) {
+          if (cmd === 'skip') state.excludedQuests[x.id] = true;
+          else delete state.excludedQuests[x.id];
+        }
+        save();
+        return (cmd === 'skip' ? 'Left out: ' : 'Taken back: ') + hits.map((x) => x.title).join(', ');
+      }
+      if (cmd === 'set') {
+        const sm = arg.match(/^(\S+)\s+(.+)$/);
+        const def = sm && CMD_SETS[sm[1].toLowerCase()];
+        if (!def) return 'Use: set <name> <value>. Names: ' + Object.keys(CMD_SETS).join(', ') + '.';
+        const v = sm[2].trim();
+        const st = S();
+        if (def.vals) {
+          const val = v.toLowerCase();
+          if (def.vals.indexOf(val) < 0) return sm[1] + ' can be: ' + def.vals.join(', ') + '.';
+          st[def.key] = val;
+        } else if (def.bool) {
+          const b = onOff(v);
+          if (b === null) return sm[1] + ' takes on or off.';
+          st[def.key] = def.invert ? !b : b;
+          if (def.also) st[def.also] = b;
+        } else if (def.num) {
+          const n = Number(String(v).replace(/[$,\s]/g, ''));
+          if (!isFinite(n) || n < def.num[0] || n > def.num[1]) return sm[1] + ' takes a number from ' + def.num[0] + ' to ' + def.num[1] + '.';
+          if (def.downOnly && n > (Number(st[def.key]) || 0)) return sm[1] + ' can only go down here (now $' + num(Number(st[def.key]) || 0) + '). The owner raises it in Settings → Money.';
+          st[def.key] = n;
+        }
+        if (def.key === 'skillFocus' || def.key === 'noDuels') C.skillOv = null;
+        if (def.key === 'farmMode') C.planWait = 0;
+        save();
+        return 'Set ' + sm[1] + ' = ' + v + '.';
+      }
+      if (cmd === 'reskill') {
+        await loadSkillOverview(true);
+        if (!C.jobs) await loadJobs();
+        if (/^stop$/i.test(arg)) return stopReskill('command') ? 'One-time reskill stopped.' : 'No reskill is running.';
+        const rs = state.reskill;
+        const b = reskillBuild();
+        const p = reskillPlan(b);
+        const per = Number(state.shamanCost) || 0;
+        const planText = p && p.total ? 'The ' + reskillLabel(b) + ' build moves ' + p.total + ' points: ' + moveText(p.from) + ' → ' + moveText(p.to) + '. ' + (per > 0 ? 'Last price ~$' + num(Math.round(per)) + ' a point (at least ~$' + num(Math.round(per * p.total)) + ' in all; it rises with each point).' : 'Price not known yet: the first day is one step at the shaman window, which shows it.') : 'Nothing to move for the ' + reskillLabel(b) + ' build.';
+        if (!arg) return (rs ? 'Reskill: ' + rs.status + ', ' + rs.done + ' of ' + rs.total + ' points, $' + num(rs.spent) + ' of $' + num(rs.cap) + '.\n' : '') + planText;
+        const cap = Math.floor(Number(arg.replace(/[$,\s]/g, '')) || 0);
+        if (!(cap > 0)) return 'Use: reskill <dollars> (the limit for the whole reskill, from the owner).';
+        S().reskillMaxCost = cap;
+        const err = rs && (rs.status === 'limit' || rs.status === 'stopped') && rs.build === b ? resumeReskill(cap) : startReskill(b, cap);
+        return err ? 'Not started: ' + err + '.' : 'One-time reskill started, at most $' + num(cap) + ' in all, dollars only. ' + planText;
+      }
+      return 'Unknown command "' + cmd + '". "help" lists them.';
+    } catch (e) {
+      return 'Error: ' + (e && e.message);
+    }
+  }
+
   window.TWAF = {
     version: VERSION,
     state,
@@ -8889,10 +12145,19 @@
     diagnostics,
     start: () => setRunning(true),
     stop: () => setRunning(false),
+    cmd: (t) => runCommand(t), // v2.1.4: the command box
     // exposed for the test harness
     _: { isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
-      mixCrafting, dressForQueue, tripStep, tripPlaces, awayBankStop, maybeDepositAway, levelStart, levelLine, maybeUseItems, wearQuestItems, craftBlockers, fastestAnimal, parseStep, timeRuns, stepPlan, loadBuild, planBuild, feederRecipes, planAhead, giversHere, arriveHere, atGiver, maybeDuelNpc, parseSkills, setWear, unusedClothes, materialNeeds, planMaterials, wayStop, sellCandidates, maybeSell, maybeCraft, loadCraft, craftTargets, craftFocus, trackQueue, trackBag, reportSections, reportText, newReport, acquireQuests, visitGiver, dressFor, dressDefault, seedStock, questReserve, localDate, renderItemsHtml: () => UI.renderItems,
-        setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, adviceOptions, adviceMeasured, adviceVerdict, recipeEconomics, oppRecord, oppBounty, questRewardXp, questRecipeFor, resolveSpot, itemNeeds, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea },
+      mixCrafting, dressForQueue, tripStep, tripPlaces, awayBankStop, maybeDepositAway, levelStart, levelLine, maybeUseItems, wearQuestItems, craftBlockers, fastestAnimal, parseStep, timeRuns, stepPlan, loadBuild, planBuild, feederRecipes, planAhead, giversHere, arriveHere, atGiver, maybeDuelNpc, parseSkills, setWear, unusedClothes, materialNeeds, planMaterials, wayStop, sellCandidates, maybeSell, maybeCraft, loadCraft, craftTargets, craftFocus, trackQueue, trackBag, reportSections, reportText, newReport, acquireQuests, visitGiver, dressFor, dressDefault, dressForTask, taskStarted, helperKeepsQuests, seedStock, questReserve, localDate, renderItemsHtml: () => UI.renderItems,
+        setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, adviceOptions, adviceMeasured, adviceVerdict, recipeEconomics, oppRecord, oppBounty, questRewardXp, questRecipeFor, resolveSpot, itemNeeds, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea,
+        noDuels, keyJobs, hpPerPoint, unlockGoals, pointText, skillGoals, placedPoints, shiftWeights, shiftPlan, shamanFromCode, shamanTpl, shamanPayload, watchShaman, learnShaman, queueShift, maybeShift, runShift, shiftTargets, gearSellCandidates, gearForShop, gearInUse, sellOnMarket, isHelperChar,
+        nearPos, farGoalStep, questsIdleNow, fightTargets, questFights, farTripsAnyTime, isWalkTask, spotNear, walkTypesFromCode, watchTasks, shiftDraining, shiftCashNeed, playerDuelCashMax, wakeTarget, handleSleep, findPlace, lookAheadQuests, laItem, noteLookAhead, QUEST_CHAINS, lpNoBonus, maxTake, armRestructure, placeGiver, isUnknownEmployer, duelStep, duelWants, endDuelSession, goSleep, walkKey, reasonSettings, cancelOwnWaiting, reskillChunk,
+        parseWanted, readWanted, wantedList, wantedBounty, bountyFromCode, watchBounty, learnWanted, scanBounties, maybeBounty,
+        jobsWeights, jobsWorkWeights, jobsAttr, reskillBuild, reskillPlan, startReskill, resumeReskill, stopReskill, reskillOn, shiftCost, endShift,
+        duelEnergyOk, duelEnergyToday, workEnergyToday, workedJobs, workedSkills,
+        questBlockMap, unknownPlaces, setPlace, learnPlaces, placeFromStep, goName, addJob, queueTask, walkFor,
+        onMarketItem, boostFor, runCommand, statusText, planMaterials, planNextStop,
+        sameItem, slotFree, profileTick, applyProfile },
   };
 
   // The log is kept across page loads and updates; mark where a new version starts so old lines are told apart.
@@ -8909,6 +12174,9 @@
     storeKey = 'TWAF:' + location.host + ':' + Character.playerId;
     load();
     markVersion();
+    watchShaman();
+    watchBounty();
+    watchTasks();
     if (TEST) return;
     UI.init();
     if (state.running) log('Page loaded (' + VERSION + '): resuming.' + (S().dryRun ? ' (dry run)' : ''));

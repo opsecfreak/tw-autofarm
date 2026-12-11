@@ -35,92 +35,84 @@ It does quest work, levelling, money farming, banking, sleeping, clothes and due
 8. [Optional: a helper character](#8-optional-a-helper-character)
 9. [For developers](#9-for-developers)
 
-**New in 1.9.2 to 1.9.6:** see [What's new](#whats-new-in-192-to-196).
+**New in 2.0 to 2.1.5:** see [What's new](#whats-new-in-20-to-215).
 
 ---
 
-## What's new in 1.9.2 to 1.9.6
+## What's new in 2.0 to 2.1.5
 
-Installed copies update themselves from this repo (Tampermonkey checks for updates). Every new switch is in
-**Settings → Main switches** and can be turned off there.
+Installed copies update themselves from this repo. Every switch below is in **Settings** and can be turned off.
 
-- **Finish the area first:** at a quest giver, it does the quest work within 30 min of there first: jobs, turn-ins,
-  and the new quests that giver offers. Then it moves on to farther quests.
-- **Pick up map quests:** the quest givers on the minimap are asked for new quests every 6 hours. A quest you must
-  accept in person is walked to: near ones first, far ones after the current area is done.
-- **Daily orders (bonds):** up to 3 crafts and 3 NPC duels a day, even with crafting or NPC duels switched off.
-- **Opens boxes and chests:** never one that needs a key, a premium item, one a quest wants, or one above your level.
-- **Job items:** items like Strengthening Handcuffs ("+50 labor points towards …") are used when they open a job
-  a quest needs. They are never used for jobs you can already do.
-- **Best clothes per job** is on by default.
-- **Balanced skill points** (the new default): 40 % duel skills, 40 % the skills of your best XP jobs, 20 % health,
-  toughness and reflex. The points are spread over the levels and never go into Construction. Pick another build on
-  the Skills tab.
-- **Quest items are bought before banking:** in your home town it buys first, then deposits. The cash for an item
-  it can buy at home stays out of the bank, since purchases are paid from the cash you carry.
-- **Fixed:** NPC duels logged your total XP as the XP gained.
-- **XP grind when idle:** when every quest is waiting (a far trip, a fort battle), the XP grind runs instead of
-  idling, even if your chain only has "Quest items".
-- **Craft quest items:** a quest item one of your recipes makes (for example a Slice of cake) is crafted, and its
-  ingredients are farmed. It works with crafting switched off.
-- **"Resolve: X" quests:** a step like "Resolve: Discipline 1 (Pinkerton Agency)" means another quest comes first.
-  The bot walks to the quest location on the map that offers it and accepts it there.
-- **Advisor tab** (next to Status):
-  - Says what is worth your energy right now (XP grind, quest work, duels, construction), compared per energy
-    point.
-  - Shows what really happened: XP an hour, XP per energy of each job, duel results.
-  - Has buttons to switch between quests, the XP farm and the money farm.
-- **Tactical duels:** won cash and bounties count toward a duel's value. Players who beat you are left alone for a
-  week, and ones you beat before get better odds.
-- **Crafting economics:** profit and skill gain per recipe on the Advisor tab. Optional **Craft for profit** (off by
-  default) keeps your stock list and quest items.
+**Quests, especially when you have a lot of them**
+- **It works on quests that can be finished.** A quest that can't be finished right now counts much less, so your
+  energy goes elsewhere. That means an open step with no way to do it: an item no job drops and no shop or market
+  sells within your limit, a job you lack the labor points for, a fort battle, a place nobody knows. The Quests tab
+  says why next to each one, and the quest comes back by itself once a way opens.
+- **Same-series quests:** an item no job, recipe or market gives, needed by a quest that has an open quest of the same
+  series, is taken to come from that quest. That quest goes first.
+- **Repeatable quests are off by default** (Settings → Quests). Finished ones are still turned in.
+- **Places like "Go to Waupee's Indian village":** the bot learns a place the moment its step ticks, or you pick the
+  minimap spot once on the Status tab (**Places your quests ask for**). Then it walks there by itself, after the
+  quest work nearby, and turns in and accepts quests on arrival.
+- **Far quests:** long walks are followed to the end, a walk the game drops is retried via the job next to the
+  place, and quest fights ("Defeat X") are fought from the saloon's duel list.
+- **Crafting when quests wait:** once no quest can move, it farms the materials for the recipes that still raise
+  your profession skill, then falls back to the XP grind.
+- **Job items** ("+50 labor points towards …") are used when a quest job lacks labor points, and such quests stay
+  open while the item is in your bag.
+
+**Duels**
+- **Duels run as their own session.** The queue runs empty first, because the game won't change clothes behind a
+  queued job. Then the duel set goes on, checked piece by piece, the duels are fought, and your normal clothes go
+  back on.
+- **Duel-set safety:** quest clothes stay on, whichever item id the game reports. With no weapon in hand there is no
+  fight. Anything a quest wants worn goes back on right after.
+- **Energy share:** duels use at most a third of the day's energy (Duels tab). Quests and jobs get the rest.
+
+**Money and skills**
+- **Buying:** only quest items no job gives, at most $1,000 each and $2,500 a day by default. An item bought in
+  another town isn't bought again while it waits to be picked up.
+- **Skills:** a "jobs & quests first" build, and a one-time skill redistribution at the shaman. It is paid in dollars
+  only, within a limit you set, with a confirm box. The shaman never lowers skills the jobs you work most rely on.
+- **Level profiles:** different defaults under level 40 and from 40 on (see [Quick start](#3-quick-start)).
+- **Command box** (Status tab): `status`, `quests`, `log 20`, `places`, `set duelrisk safe`… (`help` lists them).
+
+**Fixes**
+- A job the game drops right after it was queued is no longer counted as a run, so quests stop looking "stuck".
+- It wakes up once the energy fills the queue, not for a single job.
+- Timed steps like "(1 hour 4 minutes 45 seconds / 3 hours)" add up right.
+- The same "No job drops X" lines no longer repeat after every page reload.
+- Clothes go on before a job starts, because the game reads them at the start.
 
 ---
 
 ## 1. Install
 
-### Step 1: install Tampermonkey
+AutoFarm installs like the other userscripts for The West, such as TW-Calc, The West Essentials and the scripts of
+the community group [The-West-Scripts](https://github.com/The-West-Scripts) ("The West UserScript Developers
+Community"). A browser extension, Tampermonkey, runs one script file inside your game page. It takes about two
+minutes.
 
-Tampermonkey is a free browser extension that runs userscripts. Install it from your browser's store:
+1. **Install Tampermonkey** from your browser's store:
 
-| Browser | Where |
-|---|---|
-| Chrome / Brave / Opera | [Chrome Web Store: Tampermonkey](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) |
-| Firefox | [Firefox Add-ons: Tampermonkey](https://addons.mozilla.org/firefox/addon/tampermonkey/) |
-| Microsoft Edge | [Edge Add-ons: Tampermonkey](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) |
-| Safari | [Tampermonkey for Safari](https://www.tampermonkey.net/?browser=safari) |
+   | Browser | Where |
+   |---|---|
+   | Chrome / Brave / Opera | [Chrome Web Store](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) |
+   | Firefox | [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/tampermonkey/) |
+   | Microsoft Edge | [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) |
+   | Safari | [tampermonkey.net](https://www.tampermonkey.net/?browser=safari) |
 
-**Chrome, Edge and Brave only:** newer versions block userscripts until you allow them.
+   **Chrome, Edge, Brave:** also open the extension's details (right-click the icon → **Manage extension**) and
+   switch on **Allow User Scripts** (on older versions: **Developer mode**, top right of `chrome://extensions`).
+   Without it the script installs but never runs.
+2. **Install the script:** open **[Install TW AutoFarm](../../raw/main/tw-autofarm.user.js)** and press **Install**
+   on the page Tampermonkey shows.
+3. **Check it:** open the game in **one** tab. A brown **AutoFarm** button appears at the top left. Click it, then
+   press **Start**.
 
-1. Right-click the Tampermonkey icon and pick **Manage extension**, or open `chrome://extensions`.
-2. Switch on **Allow User Scripts**. On older versions the switch is **Developer mode**, at the top right of the
-   extensions page.
-
-Without this, the script installs but never runs.
-
-### Step 2: install the script
-
-**Easiest way (one click):**
-
-1. Open this link: **[Install TW AutoFarm](../../raw/main/tw-autofarm.user.js)**.
-2. Tampermonkey opens an install page. Press **Install**.
-
-**Manual way, if the link only shows text:**
-
-1. Open [`tw-autofarm.user.js`](tw-autofarm.user.js) on this page, press **Raw**, select all (Ctrl+A) and copy (Ctrl+C).
-2. Click the Tampermonkey icon, then **Create a new script…**.
-3. Delete everything in the editor, paste (Ctrl+V), and save (Ctrl+S, or File → Save).
-
-### Step 3: check it's on
-
-Click the Tampermonkey icon while the game is open. **TW AutoFarm** should be listed with its switch on.
-
-### Updates
-
-The script has an update link, so Tampermonkey checks this repository for new versions by itself, about once a day.
-To check now: Tampermonkey icon → **Check for userscript updates**.
-
-Your settings and history are kept when it updates.
+**Updates** come by themselves, about once a day (Tampermonkey icon → **Check for userscript updates** to check now).
+Your settings and history are kept. The manual way, staying on a version, and uninstalling are on the wiki:
+[Installation](../../wiki/Installation).
 
 ---
 
@@ -165,6 +157,20 @@ any time.
 | **Grind XP but keep doing quests** | **Farm** tab → **XP** |
 | **Go away for a few hours** | **Status** tab → **Going away?** → 1 h / 3 h / 5 h / 12 h (far quests and trips are done then) |
 | **Duel players I can beat** | **Duels** tab → pick a risk level (see [Duels](#duels)) |
+
+### Profiles: under level 40, and 40 and up
+
+One script, two sets of defaults (Settings → **Profile**). A new install picks one by your level. On **auto** it
+moves to the 40+ profile once you reach level 40, and a profile you pick by hand stays.
+
+| | Under level 40 | Level 40 and up |
+|---|---|---|
+| When quests wait | the XP grind (levels first) | crafting materials for your profession, then the XP grind |
+| Duels | saloon NPCs only, *safe* risk, at most 25 % of the day's energy | NPCs, players and bounties at *balanced*, at most 33 % |
+| Buying quest items no job gives | up to $300 each, $1,000 a day | up to $1,000 each, $2,500 a day |
+| Repeatable quests | off | off |
+
+Picking a profile changes only the settings in this table. Installs from before 2.1.5 keep their own settings.
 
 ### Level up mode
 

@@ -12,6 +12,9 @@ It does quest work, levelling, money farming, banking, sleeping, clothes and due
 [Safety and open source](../../wiki/Safety-and-Open-Source) ·
 [FAQ](../../wiki/Troubleshooting-and-FAQ)
 
+**One character?** This is the edition for you. **A main character with helpers?** There's a helper edition and a
+telegram edition on their own branches: see **[Which script do I need?](../../wiki/Which-Script-Do-I-Need)**
+
 ![The AutoFarm button and panel in the game page](docs/img/overview.png)
 
 > **Read this first.** The game's rules may not allow automation, so you use this at your own risk. Your account is

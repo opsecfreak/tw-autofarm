@@ -28,7 +28,7 @@ It does quest work, levelling, money farming, banking, sleeping, clothes and due
 1. [Install](#1-install)
 2. [Open the panel](#2-open-the-panel)
 3. [Quick start](#3-quick-start)
-4. [Banking and your town](#4-banking-and-your-town)
+4. [Your town](#4-your-town)
 5. [The tabs, one by one](#5-the-tabs-one-by-one)
 6. [Safety: what it never does](#6-safety-what-it-never-does)
 7. [Troubleshooting](#7-troubleshooting)
@@ -88,30 +88,52 @@ Installed copies update themselves from this repo. Every switch below is in **Se
 
 ## 1. Install
 
-AutoFarm installs like the other userscripts for The West, such as TW-Calc, The West Essentials and the scripts of
-the community group [The-West-Scripts](https://github.com/The-West-Scripts) ("The West UserScript Developers
-Community"). A browser extension, Tampermonkey, runs one script file inside your game page. It takes about two
-minutes.
+About two minutes, the same way as TW-Calc, The West Essentials and the other scripts of the community group
+[The-West-Scripts](https://github.com/The-West-Scripts): a browser extension, Tampermonkey, runs one script file inside
+your game page.
 
-1. **Install Tampermonkey** from your browser's store:
+### Step 1: add Tampermonkey to your browser
 
-   | Browser | Where |
-   |---|---|
-   | Chrome / Brave / Opera | [Chrome Web Store](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) |
-   | Firefox | [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/tampermonkey/) |
-   | Microsoft Edge | [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) |
-   | Safari | [tampermonkey.net](https://www.tampermonkey.net/?browser=safari) |
+| Browser | Get it from |
+|---|---|
+| Chrome / Brave / Opera | [Chrome Web Store](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) |
+| Firefox | [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/tampermonkey/) |
+| Microsoft Edge | [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) |
+| Safari | [tampermonkey.net](https://www.tampermonkey.net/?browser=safari) |
 
-   **Chrome, Edge, Brave:** also open the extension's details (right-click the icon → **Manage extension**) and
-   switch on **Allow User Scripts** (on older versions: **Developer mode**, top right of `chrome://extensions`).
-   Without it the script installs but never runs.
-2. **Install the script:** open **[Install TW AutoFarm](../../raw/main/tw-autofarm.user.js)** and press **Install**
-   on the page Tampermonkey shows.
-3. **Check it:** open the game in **one** tab. A brown **AutoFarm** button appears at the top left. Click it, then
-   press **Start**.
+![Step 1: press Add on Tampermonkey's store page](docs/img/install-1-tampermonkey.png)
+
+### Step 2: Chrome, Edge and Brave only: allow user scripts
+
+Right-click the Tampermonkey icon → **Manage extension** → switch on **Allow User Scripts**. On older browsers it's
+**Developer mode**, at the top right of the extensions page. Tampermonkey's own FAQ has
+[real screenshots of this switch](https://www.tampermonkey.net/faq.php?q=Q209#Q209). Firefox and Safari skip this step.
+
+![Step 2: right-click the Tampermonkey icon, Manage extension, switch on Allow User Scripts](docs/img/install-2-allow.png)
+
+### Step 3: install the script
+
+**[➜ Install TW AutoFarm](../../raw/main/tw-autofarm.user.js)**, then press **Install** on the page Tampermonkey shows.
+
+![Step 3: press Install on Tampermonkey's install page](docs/img/install-3-install.png)
+
+### Step 4: start it
+
+Open The West in **one tab only**, click the brown **AutoFarm** button at the top left, and press **Start**.
+
+![Step 4: click the AutoFarm button, then press Start](docs/img/start.png)
+
+That's it. It picks a [profile](#profiles-under-level-40-and-40-and-up) by your level, and works for the town you're
+in (see [Your town](#4-your-town)).
+
+| Didn't work? | Fix |
+|---|---|
+| The install link only shows text | Tampermonkey isn't on yet. Do step 1 (and step 2 on Chrome, Edge, Brave), then open the link again. |
+| No **AutoFarm** button in the game | Step 2 is missing, or the game tab was open during the install: reload the game page. |
+| "Another game tab is running AutoFarm" | Close the other game tab. |
 
 **Updates** come by themselves, about once a day (Tampermonkey icon → **Check for userscript updates** to check now).
-Your settings and history are kept. The manual way, staying on a version, and uninstalling are on the wiki:
+Your settings and history are kept. Staying on a version and uninstalling are on the wiki:
 [Installation](../../wiki/Installation).
 
 ---
@@ -163,6 +185,8 @@ any time.
 One script, two sets of defaults (Settings → **Profile**). A new install picks one by your level. On **auto** it
 moves to the 40+ profile once you reach level 40, and a profile you pick by hand stays.
 
+![Settings → Profile](docs/img/profile.png)
+
 | | Under level 40 | Level 40 and up |
 |---|---|---|
 | When quests wait | the XP grind (levels first) | crafting materials for your profession, then the XP grind |
@@ -186,24 +210,64 @@ Leave it running and come back to level-ups. In this mode:
 
 ---
 
-## 4. Banking and your town
+## 4. Your town
 
-Carried cash can be lost if another player beats you in a duel, so the bot banks it for you. Here is how it works and
-how to set it up for **your** town.
+AutoFarm works from your **home town**, the town you're a member of. It banks there, sleeps in its hotel, shops at its
+store and market, and helps build it. There's nothing to type: it reads your town from the game every time the page
+loads, and follows you if you move to another town.
 
-### Your home town is the bank
+### What your town needs
 
-The bot banks at your **home town**, the town you're a member of. It's set up for your town when:
+| Building | What the bot uses it for |
+|---|---|
+| **Bank** | Deposits, so a lost duel costs you little. The deposit fee is set by the town. |
+| **Hotel** | Sleeping when energy or HP runs low, in the best room the hotel has. |
+| **General store** | Selling spare products and buying quest items. |
+| **Market** | Quest items no job gives, and orders between your own characters. |
 
-1. **You've joined the town.** Ask the town founder or a councillor for an invite and accept it, or found your own
-   town. Check in the game: your character profile shows your town.
-2. **The town has a bank.** Banks are a town building. If yours has none yet, it has to be built at the town hall
-   first. The bank's deposit fee is set by the town.
+No town yet? Ask a founder or councillor for an invite, or found your own. Without a home town the bot can't bank or
+sleep in a hotel.
 
-There's nothing to type in. The bot reads your home town from the game and uses it automatically: the bank, the
-hotel for sleeping, the market and the general store.
+### What it does for your town
 
-If you change towns later, the bot follows. It reads the town again every time the page loads.
+![Items tab → Town](docs/img/town.png)
+
+| What | Default | Where to change it |
+|---|---|---|
+| **Treasury share:** part of every deposit goes into the town treasury, which pays for town buildings | 10 % | Items tab → **Town** (0 = keep it all) |
+| **Town building:** during the XP grind it works on the town's buildings when that gives at least 60 % of the best job's XP | on, paid by the treasury | Items tab → **Town** |
+| **Never duels your town:** player duels and bounty hunting skip your town and your alliance | always | |
+| **Town invites:** invites players without a town nearby, 2 a day. Only founders and councillors may invite | off | Settings → **Town invites**, and Settings → **Skill points and town** |
+
+![Settings → Skill points and town](docs/img/settings-town.png)
+
+### Share it with your town
+
+Paste this into your town forum or chat:
+
+```text
+TW AutoFarm: a free, open-source script that plays your character while you're away
+(quests, levels, banking, sleep). Install, about 2 minutes:
+1. Add Tampermonkey to your browser (Chrome, Firefox or Edge add-on store).
+   Chrome/Edge/Brave: right-click its icon > Manage extension > switch on "Allow User Scripts".
+2. Open https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js and press Install.
+3. Open the game in ONE tab, click AutoFarm at the top left, press Start.
+Guide with pictures: https://github.com/opsecfreak/tw-autofarm/wiki/Installation
+It banks in our town, sleeps in our hotel, puts 10% of each deposit into the town treasury
+and never duels our town or alliance. Not approved by InnoGames: use it at your own risk.
+```
+
+**When several town members use it:**
+- Each copy plays only its own character. They don't talk to each other or get in each other's way.
+- **Market deals** (on by default) buys offers at your home market that are priced under what the general store
+  pays, and sells them at the store. If your town passes items to each other cheaply on the market, switch **Market
+  deals** off (Settings → main switches) so the bot doesn't take them.
+- Everyone's treasury share and town building add up, so the town's buildings go up faster. A member who'd rather keep
+  all their cash sets the share to 0.
+
+### Banking
+
+Carried cash can be lost if another player beats you in a duel, so the bot banks it in your home town.
 
 ### When it deposits
 
@@ -259,10 +323,37 @@ Open the **Log** tab. The bot says why it isn't banking, for example:
 What it's doing now and what it plans next:
 - level progress, energy, HP, cash and the queue;
 - **Going away?**: tell it you'll be gone for 1–12 h, and it uses the time for far quests and trips;
-- **Far trips**: quest places the game doesn't name; pick the spot once and it remembers;
+- **Commands**: type a short command and press Run (or Enter); `help` lists them;
+- **Places your quests ask for**: places like "Go to Ghost town" that the game doesn't locate. Pick the minimap spot
+  once, or walk there once yourself, and it remembers;
+- **Far trips**: far quest givers; pick the spot once and it remembers;
 - **Shopping list**: quest items no job gives, which it buys at shops or the market (within your limits);
 - **Preview next**: shows what it would do, without doing it;
 - **Copy diagnostics**: for bug reports.
+
+![Status tab → Commands, after "status"](docs/img/commands.png)
+
+![Status tab → Places your quests ask for](docs/img/places.png)
+
+| Command | What it does |
+|---|---|
+| `status` | What it's doing, energy, HP, cash, queue, quests |
+| `quests` | Every open quest and what it still needs, or why it can't be finished |
+| `log 20` | The last 20 log lines |
+| `energy` | Energy used today by duels and by jobs |
+| `places` / `place <name> = <number>` | The places quests ask for, and picking one |
+| `skip <words>` / `unskip <words>` | Leave a quest out, or take it back |
+| `set <name> <value>` | Change a setting, e.g. `set duelrisk safe` (money limits can only go down) |
+| `reskill` | What a one-time skill redistribution would move, and the price (`reskill <dollars>` starts it with that limit) |
+| `start` / `stop` | Start or stop the bot |
+
+### Advisor
+
+![Advisor tab](docs/img/advisor.png)
+
+What your energy is best spent on right now: the XP grind, money, quest work or duels, compared per energy point.
+The buttons switch the mode. Further down: what really happened since you left, duel targets, and which recipes make a
+profit or raise your crafting skill.
 
 ### Level up
 
@@ -391,7 +482,7 @@ Below them are sections with the limits:
 - **Quests**
 - **Queue, travel and XP backup**
 - **Sleep and health**
-- **Money: bank and market** (see [Banking](#4-banking-and-your-town))
+- **Money: bank and market** (see [Your town](#4-your-town))
 - **Skill points and town**
 - **Duels**
 - **Long runs and safety**
@@ -426,7 +517,7 @@ Everything the bot did, with times. **Copy log** and **Copy diagnostics** are wh
 
 | Problem | Fix |
 |---|---|
-| No **AutoFarm** button | 1. Tampermonkey icon: is **TW AutoFarm** listed and switched on? 2. Chrome/Edge: is **Allow User Scripts** on (see [Install](#step-1-install-tampermonkey))? 3. Reload the game page. |
+| No **AutoFarm** button | 1. Tampermonkey icon: is **TW AutoFarm** listed and switched on? 2. Chrome/Edge: is **Allow User Scripts** on (see [Install, step 2](#step-2-chrome-edge-and-brave-only-allow-user-scripts))? 3. Reload the game page. |
 | "Another game tab is running AutoFarm: this tab waits" | Close the other game tab. This tab takes over within a minute. |
 | The panel is off the screen | Zoom the browser out (Ctrl and −) until you see it, drag its title bar back, then zoom in again (Ctrl and 0). |
 | It stopped doing anything | Look at the top line of the **Status** tab and the end of the **Log**. Most often it's out of energy and sleeping, or waiting for your own tasks. |

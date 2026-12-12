@@ -35,10 +35,11 @@
     { id: 5, title: 'Bravery (The avenger)', accepted: true, requirements: [req('Guarding the fort (30 minutes)', 'task-finish-job', 5, 1800)] },
     { id: 6, title: 'Arming up', accepted: true, requirements: [Object.assign(req('Needle 1/1', 'inventory_changed', 2107000, 1), { solved: true }), Object.assign(req('Thread 1/1', 'inventory_changed', 2108000, 1), { solved: true }), req('Cotton 0/2', 'inventory_changed', 2106000, 2)] },
     { id: 7, title: "The chief's errand", accepted: true, finishable: true, employer: 'tecumseh', employer_name: 'Tecumseh', employer_coords: { x: 1400, y: 1000 }, requirements: [] },
+    { id: 8, title: 'A ride into the hills', accepted: true, requirements: [req('Go to Ghost town', null)] },
   ];
   let qid = 100;
   window.Game = { version: 'fake', travelSpeed: 1 };
-  window.Character = { playerId: 4242, level: 20, experience: 8120, professionId: 1, professionSkill: 12, energy: 119, maxEnergy: 150, health: 319, maxHealth: 440, money: 33, position: { x: 1000, y: 1000 }, homeTown: HOME, setProfessionSkill(v) { this.professionSkill = v; } };
+  window.Character = { playerId: 4242, level: 20, experience: 8120, professionId: 1, professionSkill: 12, energy: 119, maxEnergy: 150, health: 319, maxHealth: 440, money: 33, duelLevel: 20, position: { x: 1000, y: 1000 }, homeTown: HOME, setProfessionSkill(v) { this.professionSkill = v; } };
   ITEMS[2115] = 'Feathers'; ITEMS[2120] = 'Berry pie'; ITEMS[2121] = 'Corn bread'; ITEMS[2122] = 'Flour';
   const DEFS = {
     20000000: { item_id: 20000000, name: 'Recipe: Berry pie', type: 'recipe', profession_id: 1, craftitem: 2120000, min_level: 0, max_level: 40, resources: [{ item: 2101000, count: 2 }, { item: 2102000, count: 1 }] },
@@ -54,7 +55,8 @@
   window.TaskSleep = function (town_id, room) { return { type: 'sleep', data: { town_id, room }, wayData: { x: HOME.x, y: HOME.y } }; };
   window.TaskWalk = function (unitId, type, x, y) { return { type: 'walk', data: { unitId, type }, wayData: { x: x || HOME.x, y: y || HOME.y } }; };
   window.TaskQueue = { queue: [], add(t) { (Array.isArray(t) ? t : [t]).forEach((x) => { if (x.type === 'job') { const c = JOBS[x.data.job.id][3].find((d) => d.duration === x.data.duration).cost; if (Character.energy < c) return; Character.energy -= c; } x.queueId = ++qid; this.queue.push(x); }); } };
-  window.JobList = { getJobById: (id) => (JOBS[id] ? { id: +id, name: JOBS[id][0], groupid: JOBS[id][1], malus: JOBS[id][2] } : undefined), getJobsIdsByItemId: (i) => (i === 2103000 ? [3] : []), getSortedJobs: () => Object.keys(JOBS).map((id) => ({ id: +id, name: JOBS[id][0] })) };
+  const JSKILLS = { 1: { pitfall: 1, finger_dexterity: 1, animal: 1 }, 2: { endurance: 1, build: 1, swim: 1 }, 3: { aim: 1, hide: 1, animal: 1 }, 5: { leadership: 1, tactic: 1, endurance: 1 }, 7: { animal: 1, endurance: 1, finger_dexterity: 1 }, 9: { finger_dexterity: 1, endurance: 1, trade: 1 } };
+  window.JobList = { getJobById: (id) => (JOBS[id] ? { id: +id, name: JOBS[id][0], groupid: JOBS[id][1], malus: JOBS[id][2], skills: JSKILLS[id] || {} } : undefined), getJobsIdsByItemId: (i) => (i === 2103000 ? [3] : []), getSortedJobs: () => Object.keys(JOBS).map((id) => ({ id: +id, name: JOBS[id][0] })) };
   window.ItemManager = { get: (id) => DEFS[id] || { name: ITEMS[Math.floor(id / 1000)] || 'item' } };
   const inv = (k) => ({ obj: Object.assign({ item_id: Number(k) }, ItemManager.get(Number(k))), inv_id: 1000 + (Number(k) % 1000), getCount: () => BAG[k] || 0 });
   window.Bag = { getItemCount: (id) => BAG[id] || 0, getItemByItemId: (id) => (BAG[id] ? inv(id) : null), getLastInvId: () => 1, get items_by_id() { const o = {}; Object.keys(BAG).forEach((k) => (o[k] = inv(k))); return o; } };
@@ -70,10 +72,12 @@
       if (win === 'work') { const jobs = {}; for (const [id, j] of Object.entries(JOBS)) jobs[id] = { id: +id, jobSkillPoints: j[4], motivation: 1, durations: j[3] }; return later(cb, { jobs }); }
       if (win === 'building_quest') return later(cb, { quests: QUESTS });
       if (win === 'building_hotel') return later(cb, { hotel_level: 3, own_hotel: true, rooms: { cubby: { level: 1, free: true }, bedroom: { level: 2, free: true }, hotel_room: { level: 3, free: true } } });
-      if (win === 'skill') return later(cb, { open_attrPoints: 0, open_skillPoints: 0, attributes: { strength: 8, flexibility: 7, dexterity: 6, charisma: 4 }, skills: { build: 14, punch: 15, tough: 10, endurance: 9, health: 12, ride: 9, reflex: 10, dodge: 13, hide: 8, swim: 7, aim: 11, shot: 6, pitfall: 7, finger_dexterity: 8, repair: 6, leadership: 5, tactic: 7, trade: 4, animal: 5, appearance: 6 } });
+      if (win === 'building_sheriff' && action === 'index') return later(cb, { bounties: [{ player_id: 7, player_name: 'Black Bart', bounty: 1500 }, { player_id: 8, player_name: 'Slim', bounty: 400 }, { player_id: 9, player_name: 'Tough', bounty: 9000 }, { player_id: 11, player_name: 'Far Away', bounty: 3000 }] });
+      if (win === 'skill') return later(cb, { open_attrPoints: 0, open_skillPoints: 0, attributes: { strength: 9, flexibility: 9, dexterity: 4, charisma: 3 }, skills: { build: 25, punch: 19, tough: 9, endurance: 12, health: 13, ride: 10, reflex: 11, dodge: 15, hide: 18, swim: 9, aim: 10, shot: 4, pitfall: 11, finger_dexterity: 8, repair: 9, leadership: 4, tactic: 8, trade: 6, animal: 6, appearance: 3 } });
       later(cb, { error: true, msg: 'fake: ' + win });
     },
     remoteCall(win, action, p, cb) {
+      if (win === 'duel' && action === 'search_op') return later(cb, { oplist: { pclist: [{ player_id: 7, player_name: 'Black Bart', duellevel: 14, town_name: 'Dodge', way_time: 840 }, { player_id: 8, player_name: 'Slim', duellevel: 13, town_name: 'Dodge', way_time: 300 }, { player_id: 9, player_name: 'Tough', duellevel: 30, town_name: 'Dodge', way_time: 1500 }] } });
       if (win === 'crafting' && action === '') return later(cb, { recipes_content: [{ item_id: 20000000, last_craft: null }, { item_id: 20001000, last_craft: null }], profession_skill: 12, profession_maxskill: 700 });
       later(cb, { error: false });
     },

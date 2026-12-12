@@ -1,3 +1,19 @@
+# TW Item Manager (the `item-manager` branch)
+
+> [!NOTE]
+> **This branch holds TW Item Manager, a separate script** that runs next to any TW AutoFarm edition (or alone). It
+> sorts your bag, lists spare items at your home-town market **for town members only**, and puts on the best gear you
+> own. It has its own **Items** button and stays a second script in Tampermonkey. Installing it changes nothing in
+> AutoFarm.
+>
+> **[➜ Install TW Item Manager](../../raw/item-manager/tw-item-manager.user.js)** · **[Guide: ITEM-MANAGER.md](ITEM-MANAGER.md)** ·
+> [Wiki: Item Manager](../../wiki/Item-Manager)
+>
+> Below is the TW AutoFarm README from `main`, kept here unchanged. AutoFarm itself installs from
+> [`main`](https://github.com/opsecfreak/tw-autofarm).
+
+---
+
 # TW AutoFarm
 
 A Tampermonkey userscript for the browser game [The West](https://www.the-west.net/). It adds an **AutoFarm** panel

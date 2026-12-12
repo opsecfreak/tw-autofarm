@@ -1,0 +1,67 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>TW Item Manager preview (fake game)</title>
+<style>body{margin:0;height:100vh;font:14px Arial}#map{position:absolute;inset:0;background:repeating-linear-gradient(45deg,#cdb67f 0 40px,#c4ab70 40px 80px)}#note{position:absolute;left:10px;bottom:10px;background:#fffc;padding:6px 10px;border-radius:6px}</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="note">Fake game page for the Item Manager panel. Nothing here talks to The West.</div>
+<script>
+// A small fake of the game's page objects (the same bag as test/item-manager.test.js). ?open=1 opens the panel,
+// &tab=<offload|gear|settings|log>, &town=0 sets "town members only", &shot=1 hides this note.
+(function () {
+  const HOME = { town_id: 55, x: 1100, y: 1000, name: 'Dusty Gulch' };
+  const defs = {};
+  const d = (id, name, type, extra) => (defs[id] = Object.assign({ item_id: id, name, type, level: 0, sell_price: 0, price: 0 }, extra || {}));
+  d(20000000, 'Recipe: Berry pie', 'recipe', { profession_id: 1, craftitem: 2120000, resources: [{ item: 2101000, count: 2 }, { item: 2102000, count: 1 }] });
+  d(2101000, 'Berries', 'yield', { usetype: 'none', sell_price: 2, price: 5 });
+  d(2115000, 'Feathers', 'yield', { usetype: 'none', sell_price: 3, price: 10 });
+  d(2104000, 'Union flag', 'yield', { usetype: 'none', sell_price: 5, price: 12 });
+  d(2103000, 'T-Bone-Steak', 'yield', { usetype: 'none', sell_price: 4, price: 9 });
+  d(2130000, 'Coffee', 'yield', { usetype: 'use', sell_price: 6, price: 15 });
+  d(20050000, 'Recipe: Horseshoe', 'recipe', { profession_id: 2, sell_price: 40, price: 80 });
+  d(3002000, 'Fine hat', 'head', { level: 25, sell_price: 30, price: 70 });
+  d(3001000, 'Old hat', 'head', { level: 5, sell_price: 4, price: 10 });
+  d(3100000, 'Leather coat', 'body', { level: 20, sell_price: 20, price: 50 });
+  d(3101000, 'Duelist jacket', 'body', { level: 28, sell_price: 40, price: 90 });
+  d(3200000, 'Rusty knife', 'right_arm', { level: 10, sub_type: 'hand', sell_price: 8, price: 20, damage: { damage_min: 5, damage_max: 9 } });
+  d(3201000, 'Gold-plated pistol', 'right_arm', { level: 45, sub_type: 'shot', sell_price: 300, price: 700 });
+  d(3202000, 'Hunting knife', 'right_arm', { level: 22, sub_type: 'hand', sell_price: 25, price: 60, damage: { damage_min: 12, damage_max: 20 } });
+  d(3300000, 'Workman pants', 'pants', { level: 12, sell_price: 10, price: 25 });
+  d(3301000, 'Patched trousers', 'pants', { level: 3, sell_price: 2, price: 6 });
+  d(3003000, 'Mexican sombrero', 'head', { level: 20, set: 'set_mexican', set_name: "Mexican's set", sell_price: 25, price: 60 });
+  d(3400000, 'Shiny boots', 'foot', { level: 29, sell_price: 35, price: 80 });
+  d(3401000, 'Worn shoes', 'foot', { level: 8, sell_price: 3, price: 8 });
+  const bag = { 2101000: 20, 2115000: 13, 2104000: 2, 2103000: 12, 2130000: 3, 20050000: 1, 3002000: 1, 3001000: 1, 3101000: 2, 3201000: 1, 3202000: 1, 3300000: 1, 3301000: 1, 3003000: 1, 3400000: 1 };
+  const worn = { head: 3002000, body: 3100000, right_arm: 3200000, foot: 3401000 };
+  const quests = [{ id: 1, title: 'Flags', requirements: [{ jsInfo: { type: 'inventory_changed', id: 2104000, count: 1 } }, { jsInfo: { type: 'inventory_changed', id: 2103000, count: 5 } }] }];
+  const best = { melee: [3101000, 3202000, 3400000], shooter: [], build: [3300000], adv: [], 1: [3300000, 3400000], 3: [3202000] };
+  const later = (cb, v) => setTimeout(() => cb(v), 30);
+  const inv = (id) => ({ obj: defs[id], inv_id: 900 + (id % 1000), getCount: () => bag[id] || 0 });
+  window.Character = { playerId: 4242, level: 30, professionId: 1, position: { x: HOME.x, y: HOME.y }, homeTown: HOME };
+  window.TaskQueue = { queue: [] };
+  window.ItemManager = { get: (id) => defs[id] || null };
+  window.Bag = { get items_by_id() { const o = {}; for (const k of Object.keys(bag)) if (bag[k] > 0) o[k] = inv(Number(k)); return o; }, getItemByItemId: (id) => (bag[id] > 0 ? inv(Number(id)) : null), getLastInvId: () => 1 };
+  window.Wear = { get: (slot) => (worn[slot] ? { obj: { item_id: worn[slot] } } : null), carry(bi) { const id = bi.obj.item_id, slot = defs[id].type; if (worn[slot]) bag[worn[slot]] = (bag[worn[slot]] || 0) + 1; worn[slot] = id; bag[id]--; } };
+  const kind = (s) => (s.punch ? 'melee' : s.shot && s.reflex === 0.7 ? 'shooter' : s.build ? 'build' : 'adv');
+  window.west = { item: { Calculator: { getBestSet: (skills, jobId) => ({ getItems: () => (jobId ? best[jobId] : best[kind(skills)]) || [] }) } } };
+  const JOBS = { 1: 'Building a fence', 2: 'Picking berries', 3: 'Hunting turkey' };
+  window.JobList = { getSortedJobs: () => Object.keys(JOBS).map((id) => ({ id: +id, name: JOBS[id] })), getJobById: (id) => (JOBS[id] ? { id: +id, name: JOBS[id], skills: { build: 1 } } : undefined) };
+  window.Ajax = {
+    remoteCallMode(win, action, p, cb) { if (win === 'building_quest') return later(cb, { quests }); later(cb, { error: true, msg: 'fake' }); },
+    remoteCall(win, action, p, cb) { if (win === 'crafting') return later(cb, { recipes_content: [{ item_id: 20000000 }] }); later(cb, { error: false, msg: {} }); },
+  };
+  const q = new URLSearchParams(location.search);
+  if (q.has('shot')) document.getElementById('note').style.display = 'none';
+  // what was saved before: an item seen a day ago (ready), "town members only" if asked for
+  const key = 'TWIM:' + location.host + ':4242';
+  const st = { settings: {}, seen: { 2115: Date.now() - 26 * 3600000, 20050: Date.now() - 3 * 3600000 }, ui: { open: q.has('open'), tab: q.get('tab') || 'offload' } };
+  if (q.has('town')) st.settings.townRights = q.get('town');
+  localStorage.setItem(key, JSON.stringify(st));
+})();
+</script>
+<script src="../tw-item-manager.user.js"></script>
+</body>
+</html>

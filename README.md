@@ -4,7 +4,9 @@
 > **This is the `helper` branch**, for a main character plus a helper character in the same town. The helper fills
 > the main's buy orders and can send it its bank money by itself. **The West's terms allow one account per player per
 > world (art. 5.4): a second account of your own there can get both banned.** Read **[HELPER.md](HELPER.md)** first.
-> Playing one character? Use the [normal edition](https://github.com/opsecfreak/tw-autofarm).
+> Playing one character? Use the [normal edition](https://github.com/opsecfreak/tw-autofarm). Commands and reports by
+> telegram? The [telegram edition](https://github.com/opsecfreak/tw-autofarm/tree/telegram). All three side by side:
+> [Which script do I need?](../../wiki/Which-Script-Do-I-Need)
 >
 > **[➜ Install the helper edition](../../raw/helper/tw-autofarm.user.js)** · **[Set it up](HELPER.md#set-up)**
 

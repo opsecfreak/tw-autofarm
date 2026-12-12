@@ -1,5 +1,8 @@
 # TW AutoFarm: helper edition
 
+> On the `telegram` branch: the **telegram edition** includes everything on this page. Install it from
+> [TELEGRAM.md](TELEGRAM.md) instead, and set up **Main and helper** as described here.
+
 For players who run a **main character** and a **helper character** in the same town. The helper farms what the
 main character needs, fills the main's buy orders at the home-town market by itself, and can send its bank money to
 the main character.

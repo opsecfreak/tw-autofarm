@@ -1,12 +1,17 @@
-# TW AutoFarm: helper edition
+# TW AutoFarm: telegram edition
 
 > [!WARNING]
-> **This is the `helper` branch**, for a main character plus a helper character in the same town. The helper fills
-> the main's buy orders and can send it its bank money by itself. **The West's terms allow one account per player per
-> world (art. 5.4): a second account of your own there can get both banned.** Read **[HELPER.md](HELPER.md)** first.
-> Playing one character? Use the [normal edition](https://github.com/opsecfreak/tw-autofarm).
+> **This is the `telegram` branch**: the helper edition plus **commands and reports by in-game telegram** between a
+> main character and one or more helpers. **The West's terms allow one account per player per world (art. 5.4): a
+> second account of your own there can get both banned, and telegrams are stored on the game's servers.** Read
+> **[TELEGRAM.md](TELEGRAM.md)** first.
 >
-> **[➜ Install the helper edition](../../raw/helper/tw-autofarm.user.js)** · **[Set it up](HELPER.md#set-up)**
+> **[➜ Install the telegram edition](../../raw/telegram/tw-autofarm.user.js)** (on every character) ·
+> **[Set it up](TELEGRAM.md#set-up)** · **[Commands](TELEGRAM.md#commands)** ·
+> [Which script do I need?](../../wiki/Which-Script-Do-I-Need)
+>
+> One character only? Use the [normal edition](https://github.com/opsecfreak/tw-autofarm). Main plus helper without
+> telegrams? The [helper edition](https://github.com/opsecfreak/tw-autofarm/tree/helper).
 
 A Tampermonkey userscript for the browser game [The West](https://www.the-west.net/). It adds an **AutoFarm** panel
 to the game page and plays your character for you, so you can leave it running and come back to level-ups.
@@ -121,7 +126,7 @@ Right-click the Tampermonkey icon → **Manage extension** → switch on **Allow
 
 ### Step 3: install the script
 
-**[➜ Install TW AutoFarm (helper edition)](../../raw/helper/tw-autofarm.user.js)**, then press **Install** on the page Tampermonkey shows.
+**[➜ Install TW AutoFarm (telegram edition)](../../raw/telegram/tw-autofarm.user.js)**, then press **Install** on the page Tampermonkey shows.
 
 ![Step 3: press Install on Tampermonkey's install page](docs/img/install-3-install.png)
 
@@ -542,8 +547,8 @@ If you play a second character in the **same town**, the main character can ask 
 2. The helper fills them.
 3. The main character picks the items up next time it's home.
 
-In this helper edition, the helper's AutoFarm fills them by itself, and can send its bank money to the main
-character. Set both up on the **Trades** tab → **Main and helper**: **[HELPER.md](HELPER.md)** has the steps, the
+In this edition (the telegram edition includes the helper edition), the helper's AutoFarm fills them by itself, and can send its bank money to the main
+character. The main can also send its helpers commands by telegram and get their reports: **[TELEGRAM.md](TELEGRAM.md)**. Set both up on the **Trades** tab → **Main and helper**: **[HELPER.md](HELPER.md)** has the steps, the
 settings and the warning about the game's terms.
 - **Price:** orders go up at the shop price, then 2× and 4× if the game says "too low".
 - **Cash:** they're paid from the cash the main character carries, so that much is kept out of the bank.

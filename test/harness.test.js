@@ -5317,3 +5317,108 @@ test('helper edition: bank money above the floor goes to the main character, onl
   assert.ok(no.T.state.sendNext > Date.now() + 14 * 60000 && no.T.state.sendNext < Date.now() + 16 * 60000);
   assert.match(logText(no.T), /Bank transfer to MainChar refused: You do not have enough money/);
 });
+
+// ---------------------------------------------------------------- telegram edition (branch "telegram")
+const tgGame = (cfg) => (g) => {
+  g.bagList = true;
+  g.Character.position = { x: HOME.x, y: HOME.y };
+  g.Character.name = cfg.name || 'HelperChar';
+  g.tg = { list: cfg.list || [], threads: cfg.threads || {}, sent: [], replies: [] };
+  if (cfg.extra) cfg.extra(g);
+  const orig = g.Ajax.remoteCall;
+  g.Ajax.remoteCall = function (win, action, params, cb) {
+    if (win === 'messages') {
+      g.calls.push(['call', win, action, params]);
+      if (action === 'get_messages') return cb({ page: 1, count: 1, messages: g.tg.list });
+      if (action === 'get_message') return cb({ subject: (g.tg.list.find((m) => m.message_id === params.tid) || {}).subject, page: 0, pages: 1, posts: g.tg.threads[params.tid] || [] });
+      if (action === 'reply') return g.tg.replies.push(params), cb([true, 'ok']);
+      if (action === 'send') return g.tg.sent.push(params), cb([true, 'ok', ['ok', params.to]]);
+    }
+    return orig.apply(this, arguments);
+  };
+};
+const tgPost = (name, pid, date, text) => ({ name, player_id: pid, post_date: date, text });
+
+test('telegram edition: a helper runs only the main\'s new commands, answers in the thread, changes things only when allowed', async () => {
+  const { g, T } = boot(tgGame({
+    list: [{ message_id: 1, subject: 'AF: status', last_post_date: 'd1', own_status: 3 }, { message_id: 2, subject: 'Hello there', last_post_date: 'd2', own_status: 3 }],
+    threads: { 1: [tgPost('MainChar', 777, 'p1', 'status')], 2: [tgPost('MainChar', 777, 'p2', 'status')] },
+  }));
+  Object.assign(T.state.settings, { helperRole: 'helper', mainName: 'MainChar', mainId: 777, tgOn: true, tgActions: false, farmMode: 'quests' });
+  await T._.tgTick(true);
+  assert.equal(g.tg.replies.length, 0, 'commands already in the inbox when it was switched on are not run');
+  assert.match(logText(T), /Telegram commands on/);
+  // a new command telegram from the main, one from a stranger, and one without "AF"
+  g.tg.list.push({ message_id: 4, subject: 'AF: status', last_post_date: 'd4', own_status: 3 }, { message_id: 5, subject: 'AF: stop', last_post_date: 'd5', own_status: 3 }, { message_id: 6, subject: 'Lunch?', last_post_date: 'd6', own_status: 3 });
+  g.tg.threads[4] = [tgPost('MainChar', 777, 'p4', 'status<br>set farmmode xp')];
+  g.tg.threads[5] = [tgPost('Stranger', 555, 'p5', 'stop')];
+  g.tg.threads[6] = [tgPost('MainChar', 777, 'p6', 'stop')];
+  await T._.tgTick(true);
+  assert.equal(g.tg.replies.length, 1, 'only the main\'s AF telegram is answered');
+  assert.equal(g.tg.replies[0].message_id, 4);
+  assert.match(g.tg.replies[0].text, /^HelperChar \(2\.1\.5\.2 telegram\):/);
+  assert.match(g.tg.replies[0].text, /> status\nTW AutoFarm/);
+  assert.match(g.tg.replies[0].text, /> set farmmode xp\nNot done: this character takes only status/);
+  assert.equal(T.state.settings.farmMode, 'quests');
+  assert.equal(T.state.running, true, 'the stranger\'s "stop" did nothing');
+  // nothing new: no second answer
+  await T._.tgTick(true);
+  assert.equal(g.tg.replies.length, 1);
+  // allowed now: a new post in the same thread is run
+  T.state.settings.tgActions = true;
+  g.tg.list.find((m) => m.message_id === 4).last_post_date = 'd4b';
+  g.tg.threads[4].push(tgPost('HelperChar', 4242, 'p4r', 'HelperChar (2.1.5.2 telegram): ...'), tgPost('MainChar', 777, 'p4c', 'set farmmode xp'));
+  await T._.tgTick(true);
+  assert.equal(g.tg.replies.length, 2);
+  assert.match(g.tg.replies[1].text, /Set farmmode = xp/);
+  assert.equal(T.state.settings.farmMode, 'xp');
+});
+
+test('telegram edition: the main sends commands to its helpers and collects their answers once', async () => {
+  const { g, T } = boot(tgGame({ name: 'MainChar' }));
+  Object.assign(T.state.settings, { helperRole: 'main', helperName: 'HelperA', tgHelpers: 'HelperA, HelperB', tgOn: true });
+  await T._.tgSendCommands('*', 'status\nreport');
+  assert.deepEqual(g.tg.sent.map((x) => [x.to, x.subject, x.text, x.masstelegramm]), [['HelperA;HelperB', 'AF: status', 'status\nreport', 0]]);
+  await T._.tgSendCommands('HelperB', 'log 5');
+  assert.equal(g.tg.sent[1].to, 'HelperB');
+  g.tg.list.push({ message_id: 9, subject: 'AF: status', last_post_date: 'x1', own_status: 2 });
+  g.tg.threads[9] = [tgPost('MainChar', 4242, 'a', 'status'), tgPost('HelperA', 101, 'b', 'HelperA (2.1.5.2 telegram):\n> status\nTW AutoFarm ...')];
+  await T._.tgTick(true);
+  assert.equal(T.state.tgInbox.length, 1, 'its own post is not an answer');
+  assert.equal(T.state.tgInbox[0].from, 'HelperA');
+  g.tg.list[0].last_post_date = 'x2';
+  g.tg.threads[9].push(tgPost('HelperB', 102, 'c', 'HelperB (2.1.5.2 telegram): ...'));
+  await T._.tgTick(true);
+  assert.deepEqual(T.state.tgInbox.map((x) => x.from), ['HelperB', 'HelperA'], 'only the new answer is added');
+});
+
+test('telegram edition: "work" puts a job first for a while; "sell" lists at the home market; the daily report goes once', async () => {
+  const { g, T } = boot(tgGame({ extra: (g) => {
+    g.itemDefs[2120000] = { item_id: 2120000, name: 'Feather', type: 'yield', usetype: 'none', price: 10, sell_price: 4 };
+    g.bag[2120000] = 13;
+  } }));
+  Object.assign(T.state.settings, { helperRole: 'helper', mainName: 'MainChar', mainId: 777, tgOn: true, tgActions: true });
+  await T._.loadJobs(true);
+  await T._.loadMap(true);
+  assert.match(await T._.workCommand('picking ber 3h'), /Working on Picking berries for 3 h/);
+  const p = T._.planNext([]);
+  assert.equal(p.kind, 'job', JSON.stringify(p));
+  assert.equal(p.jobId, 1);
+  assert.match(p.why, /work command/);
+  assert.match(await T._.workCommand('stop'), /Stopped working on Picking berries/);
+  assert.equal(T.state.pinJob, null);
+  // sell: queued, then listed while in the home town
+  assert.match(T._.sellCommand('5 feather at 9'), /Listing 5× Feather at \$9 each/);
+  await T._.tgSellPending();
+  const put = g.calls.find((c) => c[2] === 'putup');
+  assert.ok(put, 'listed');
+  assert.deepEqual([put[3].item_id, put[3].itemcount, put[3].maxprice, put[3].direction], [2120000, 5, 45, 'SELL']);
+  assert.equal(T.state.tgSell.length, 0);
+  assert.match(T._.sellCommand('Gold bar'), /No "Gold bar" in the bag/);
+  // the daily report: once a day at the hour set
+  T.state.settings.tgReportHourUtc = new Date().getUTCHours();
+  assert.equal(await T._.tgDailyReport(false), true);
+  assert.equal(g.tg.sent.length, 1);
+  assert.deepEqual([g.tg.sent[0].to, g.tg.sent[0].subject], ['MainChar', 'AF report: HelperChar']);
+  assert.equal(await T._.tgDailyReport(false), false, 'not twice the same day');
+});

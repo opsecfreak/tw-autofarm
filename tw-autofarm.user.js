@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         TW AutoFarm - quest items, XP grind, task chain
 // @namespace    twaf.local
-// @version      2.1.5.1
+// @version      2.1.5.2
 // @homepage     https://github.com/opsecfreak/tw-autofarm
 // @supportURL   https://github.com/opsecfreak/tw-autofarm/issues
-// @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/helper/tw-autofarm.user.js
-// @downloadURL  https://raw.githubusercontent.com/opsecfreak/tw-autofarm/helper/tw-autofarm.user.js
-// @description  Helper edition (a main character plus a helper character in the same town). Reads your open quests, farms the items they need at the right jobs, crafts for your profession, grinds XP when nothing is needed, sleeps when out of energy or hurt, and keeps a report of everything it did while you were away.
+// @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/telegram/tw-autofarm.user.js
+// @downloadURL  https://raw.githubusercontent.com/opsecfreak/tw-autofarm/telegram/tw-autofarm.user.js
+// @description  Telegram edition (the helper edition, plus commands and reports between your characters by in-game telegram). Reads your open quests, farms the items they need at the right jobs, crafts for your profession, grinds XP when nothing is needed, sleeps when out of energy or hurt, and keeps a report of everything it did while you were away.
 // @include      https://*.the-west.*/game.php*
 // @include      http://*.the-west.*/game.php*
 // @match        https://*.the-west.net/game.php*
@@ -31,7 +31,7 @@
   'use strict';
   const TEST = !!window.__TWAF_TEST__;
   if (window.TWAF && window.TWAF.version && !TEST) return; // already running in this page
-  const VERSION = '2.1.5.1 helper';
+  const VERSION = '2.1.5.2 telegram';
 
   // ---------------------------------------------------------------- constants & defaults
   const DUR_KEYS = ['short', 'middle', 'long']; // 15 s, 10 min, 1 h
@@ -194,6 +194,12 @@
     sendBank: false, // on the helper: send bank money above sendKeep to the main character (bank transfer, in the home town)
     sendKeep: 300, // ...keep this much in the bank
     sendMin: 200, // ...send only when at least this much can go
+    // Telegram edition (Trades tab -> Telegram commands): commands and reports by in-game telegram.
+    tgOn: false, // check telegrams: for commands (a helper) or for the helpers' answers and reports (the main)
+    tgCheckMin: 5, // ...every this many minutes
+    tgHelpers: '', // on the main: the helpers' names, comma-separated (commands go to them)
+    tgActions: false, // on a helper: also obey commands that change things (start, stop, set, sell, work, skip, place, reskill); off: status, quests, log, energy, places and report only
+    tgReportHourUtc: -1, // on a helper: a daily report telegram to the main at this hour (UTC; -1 = off)
     duelRisk: 'balanced', // Level up tab: duel risk vs reward ('off', 'safe', 'balanced', 'bold'); duels still need duelPlayers / duelNpc
     duelBuffs: 'close', // duel buff items: 'never', 'close' (only when a buff makes a close duel a good one), 'always'
     energyFirst: true, // out of energy: an energy item before sleeping (v2.1.0: on; crafted food counts)
@@ -2501,6 +2507,8 @@
     if (want === 'auto' && state.profile === 'starter' && lv >= 40) applyProfile('veteran', 'you reached level 40');
   }
   function planNextStop(q, from) {
+    const pin = pinnedJob(q, from); // telegram edition: the "work" command
+    if (pin) return pin;
     const fm = farmMode();
     if (fm !== 'quests') return planFarm(q, from, fm);
     if (S().questPriority) {
@@ -5348,6 +5356,293 @@
     const b = await sendToMain(h);
     return a || b;
   }
+
+  // ---- telegram edition: commands and reports by in-game telegram, through the game's own requests
+  // (messages/get_messages, get_message, reply, send). A command telegram has a subject that starts with "AF" and one
+  // command per line. A helper obeys only posts whose sender is the main character's player id (the game says who
+  // wrote each post), answers in the same thread, and can send a daily report. The main shows the answers.
+  const TG_SUBJECT = /^\s*AF\b/i;
+  const TG_READ = /^(help|\?|status|quests|log|energy|places|report)$/;
+  const tgText = (t) =>
+    String(t == null ? '' : t)
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/\[\/?(b|i|u|del|quote|player|town|fort|url|color|size)(=[^\]]*)?\]/gi, '')
+      .split('\n')
+      .map((l) => strip(l))
+      .join('\n')
+      .trim();
+  const tgClip = (t) => {
+    t = String(t || '').trim();
+    if (t.length < 3) t = (t + ' ...').trim();
+    return t.length > 2000 ? t.slice(0, 1980) + '\n... (cut)' : t;
+  };
+  const tgOk = (r) => (Array.isArray(r) ? !!r[0] : !!r && !r.error);
+  const tgErr = (r) => (Array.isArray(r) ? strip(String(r[1] || 'refused')) : errText(r));
+  const tgKey = (p) => {
+    const t = p.pid + '|' + p.date + '|' + p.text;
+    let h = 0;
+    for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+    return String(h);
+  };
+  const myName = () => strip(String((typeof Character !== 'undefined' && Character.name) || '')) || 'this character';
+  async function tgList() {
+    const r = await ajax('call', 'messages', 'get_messages', { folder_id: 'all', page: 1, visibles: [], include_blocked: 0 });
+    if (!r || r.error) throw new Error('could not read the telegram list: ' + errText(r));
+    const raw = Array.isArray(r.messages) ? r.messages : Object.values(r.messages || {});
+    return raw
+      .map((m) => ({ id: Number(m.message_id), subject: tgText(m.subject), date: String(m.last_post_date || m.date || ''), unread: Number(m.own_status) === 3 || Number(m.own_status) === 5 }))
+      .filter((m) => m.id);
+  }
+  async function tgThread(id) {
+    const r = await ajax('call', 'messages', 'get_message', { tid: id, page: 0 });
+    if (!r || r.error) throw new Error('could not read telegram ' + id + ': ' + errText(r));
+    const raw = Array.isArray(r.posts) ? r.posts : Object.values(r.posts || {});
+    return { id, subject: tgText(r.subject), pages: Number(r.pages) || 1, posts: raw.map((x) => ({ from: x.name ? strip(String(x.name)) : 'System', pid: Number(x.player_id) || 0, date: String(x.post_date || ''), text: tgText(x.text) })) };
+  }
+  async function tgSend(to, subject, text) {
+    const r = await ajax('call', 'messages', 'send', { to, subject: String(subject).slice(0, 60), text: tgClip(text), masstelegramm: 0 });
+    if (!tgOk(r)) throw new Error(tgErr(r));
+    return true;
+  }
+  async function tgReply(id, text) {
+    const r = await ajax('call', 'messages', 'reply', { message_id: id, text: tgClip(text) });
+    if (!tgOk(r)) throw new Error(tgErr(r));
+    return true;
+  }
+  // One command line from the main character. Commands that change things only with "Obey commands that change things".
+  async function tgCommand(line) {
+    const t = String(line || '').replace(/^[/!]+/, '').trim();
+    const cmd = (t.split(/\s+/)[0] || '').toLowerCase();
+    if (!cmd) return '';
+    if (!TG_READ.test(cmd) && !S().tgActions) return 'Not done: this character takes only status, quests, log, energy, places and report by telegram ("Obey commands that change things" is off on its Trades tab).';
+    try {
+      return String(await runCommand(t));
+    } catch (e) {
+      return 'Error: ' + e.message;
+    }
+  }
+  function tgSeenThread(id) {
+    if (!state.tgSeen || typeof state.tgSeen !== 'object') state.tgSeen = {};
+    if (!state.tgSeen[id] || !Array.isArray(state.tgSeen[id].keys)) state.tgSeen[id] = { date: '', keys: [], at: now() };
+    return state.tgSeen[id];
+  }
+  function tgPrune() {
+    for (const k of Object.keys(state.tgSeen || {})) if (now() - (Number(state.tgSeen[k].at) || 0) > 30 * 86400000) delete state.tgSeen[k];
+  }
+  // A helper: run the main character's new command lines and answer in the same thread.
+  async function tgHelperTick() {
+    const mainId = Number(S().mainId) || 0;
+    if (!mainId) {
+      logOnce('tgnoid', 'Telegram commands: type the main character\'s player id first (Trades tab → Main and helper).', 'warn');
+      return false;
+    }
+    const list = (await tgList()).filter((m) => TG_SUBJECT.test(m.subject)).slice(0, 10);
+    const first = !state.tgBase; // switched on just now: commands already in the inbox are not run
+    let did = 0;
+    for (const m of list) {
+      const seen = tgSeenThread(m.id);
+      if (seen.date && seen.date === m.date) continue; // nothing new in this thread
+      const th = await tgThread(m.id);
+      seen.date = m.date;
+      seen.at = now();
+      const fresh = th.posts.filter((x) => x.pid === mainId && seen.keys.indexOf(tgKey(x)) < 0);
+      fresh.forEach((x) => seen.keys.push(tgKey(x)));
+      if (seen.keys.length > 40) seen.keys = seen.keys.slice(-40);
+      if (first || !fresh.length) continue;
+      const out = [];
+      for (const x of fresh)
+        for (const line of x.text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 10)) {
+          const ans = await tgCommand(line);
+          out.push('> ' + line + '\n' + ans);
+          if (!state.tgRan || !Array.isArray(state.tgRan)) state.tgRan = [];
+          state.tgRan.unshift({ at: now(), line: line.slice(0, 80) });
+          state.tgRan = state.tgRan.slice(0, 15);
+        }
+      if (!out.length) continue;
+      await tgReply(m.id, myName() + ' (' + VERSION + '):\n' + out.join('\n\n'));
+      log('Telegram from ' + (S().mainName || 'the main character') + ' ("' + th.subject + '"): ' + out.length + ' command(s) run, answered in the same telegram.', 'good');
+      did++;
+    }
+    if (first) {
+      state.tgBase = now();
+      log('Telegram commands on: from now on, new command telegrams from ' + (S().mainName || 'the main character') + ' are run (the ones already in the inbox are not).', 'good');
+    }
+    tgPrune();
+    save();
+    return did > 0;
+  }
+  // A helper's daily report to the main character, at the hour set (UTC), once a day; or now (force).
+  async function tgDailyReport(force) {
+    const s = S();
+    const to = String(s.mainName || '').trim();
+    if (!to) return false;
+    if (!force) {
+      const h = Number(s.tgReportHourUtc);
+      if (!(h >= 0 && h <= 23) || new Date(now()).getUTCHours() !== h || state.tgReportDay === utcDay()) return false;
+    }
+    await tgSend(to, 'AF report: ' + myName(), statusText() + tgStatusExtra() + '\n\n' + reportText());
+    state.tgReportDay = utcDay();
+    log('Report sent to ' + to + ' by telegram.', 'good');
+    save();
+    return true;
+  }
+  // The main character: commands to its helpers, and their answers and reports.
+  const tgHelperNames = () => String(S().tgHelpers || '').split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
+  async function tgSendCommands(to, text) {
+    const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) throw new Error('type at least one command');
+    const names = to && to !== '*' ? [to] : tgHelperNames();
+    if (!names.length) throw new Error('type your helpers\' names first');
+    await tgSend(names.join(';'), 'AF: ' + lines[0].slice(0, 40), lines.join('\n'));
+    log('Commands sent by telegram to ' + names.join(', ') + ': ' + lines.join(' · ') + '.', 'good');
+    return names;
+  }
+  async function tgMainTick() {
+    const me = Number(typeof Character !== 'undefined' && Character.playerId) || 0;
+    const list = (await tgList()).filter((m) => TG_SUBJECT.test(m.subject)).slice(0, 15);
+    if (!state.tgInbox || !Array.isArray(state.tgInbox)) state.tgInbox = [];
+    let n = 0;
+    for (const m of list) {
+      const seen = tgSeenThread(m.id);
+      if (seen.date && seen.date === m.date) continue;
+      const th = await tgThread(m.id);
+      seen.date = m.date;
+      seen.at = now();
+      for (const x of th.posts) {
+        if (x.pid === me || seen.keys.indexOf(tgKey(x)) >= 0) continue;
+        seen.keys.push(tgKey(x));
+        state.tgInbox.unshift({ tid: m.id, subject: th.subject, from: x.from, date: x.date, at: now(), text: x.text.slice(0, 1500) });
+        n++;
+      }
+      if (seen.keys.length > 40) seen.keys = seen.keys.slice(-40);
+    }
+    state.tgInbox = state.tgInbox.slice(0, 30);
+    if (n) log(n + ' new telegram answer(s) or report(s) from your helpers (Trades tab).', 'good');
+    tgPrune();
+    save();
+    return n > 0;
+  }
+  async function tgTick(force) {
+    const s = S();
+    if (!s.tgOn || s.dryRun) return false;
+    if (!force && now() - (C.tgAt || 0) < Math.max(2, Number(s.tgCheckMin) || 5) * 60000) return false;
+    C.tgAt = now();
+    try {
+      if (s.helperRole === 'helper') {
+        const a = await tgHelperTick();
+        const b = await tgDailyReport(false);
+        return a || b;
+      }
+      if (s.helperRole === 'main') return await tgMainTick();
+      logOnce('tgrole', 'Telegram commands are on, but this character is neither the main character nor a helper (Trades tab → Main and helper).', 'warn');
+    } catch (e) {
+      logOnce('tgerr' + String(e.message).slice(0, 40), 'Telegrams: ' + e.message, 'warn');
+    }
+    return false;
+  }
+  // "work <job> [hours]": that job for that long, before anything else (then back to the plan).
+  async function workCommand(arg) {
+    if (/^(stop|off|end)$/i.test(arg)) {
+      const had = state.pinJob;
+      state.pinJob = null;
+      save();
+      return had ? 'Stopped working on ' + had.name + '; back to the plan.' : 'No "work" command is running.';
+    }
+    const m = String(arg || '').match(/^(.+?)(?:\s+(\d+(?:\.\d+)?)\s*h(?:ours?)?)?$/i);
+    if (!m) return 'Use: work <job name> [hours], or "work stop".';
+    if (!C.jobs) await loadJobs();
+    const want = m[1].trim().toLowerCase();
+    const jobs = Object.values((C.jobs && C.jobs.byId) || {});
+    const j = jobs.find((x) => String(x.name).toLowerCase() === want) || jobs.find((x) => String(x.name).toLowerCase().startsWith(want)) || jobs.find((x) => String(x.name).toLowerCase().includes(want));
+    if (!j) return 'No job called "' + m[1].trim() + '".';
+    if (!j.doable) return "Can't do " + j.name + ' yet (labor points).';
+    const hours = Math.max(0.25, Math.min(24, Number(m[2]) || 2));
+    state.pinJob = { jobId: j.id, name: j.name, until: now() + hours * 3600000 };
+    C.planWait = 0;
+    save();
+    return 'Working on ' + j.name + ' for ' + hours + ' h (until ' + fmtWhen(state.pinJob.until) + '), then back to the plan. "work stop" ends it.';
+  }
+  function pinnedJob(q, from) {
+    const p = state.pinJob;
+    if (!p) return null;
+    if (now() >= p.until) {
+      log('Done working on ' + p.name + ' (the time from the "work" command is up).', 'good');
+      state.pinJob = null;
+      save();
+      return null;
+    }
+    if (!C.jobs || !C.map) return null; // (not cancelled while the job list or map is still loading)
+    const plan = planObjective({ id: 'work', type: 'job', jobId: p.jobId, duration: 'auto', stop: 'hours', hours: 0 }, { runs: 0, startedAt: now() }, q, from);
+    if (plan.kind === 'skip') {
+      log('Stopped working on ' + p.name + ': ' + plan.why + '.', 'warn');
+      state.pinJob = null;
+      save();
+      return null;
+    }
+    if (plan.kind === 'job') plan.why = p.name + ' (work command, until ' + fmtWhen(p.until) + ')';
+    return plan;
+  }
+  // "sell [count] <item> [at <$ each>]": a market listing at the home market, now or next time there.
+  function sellCommand(arg) {
+    const m = String(arg || '').match(/^(?:(\d+)\s*[x×]?\s+)?(.+?)(?:\s+(?:at|for|@)\s*\$?([\d,]+)(?:\s*each)?)?$/i);
+    if (!m) return 'Use: sell [count] <item> [at <$ each>].';
+    const want = m[2].trim().toLowerCase();
+    const bag = G.bagItems().filter((x) => x.item && x.item.name);
+    const nm = (x) => strip(x.item.name).toLowerCase();
+    const x = bag.find((b) => nm(b) === want) || bag.find((b) => nm(b).startsWith(want)) || bag.find((b) => nm(b).includes(want));
+    if (!x) return 'No "' + m[2].trim() + '" in the bag.';
+    const name = strip(x.item.name);
+    if (keepItem(x.item)) return name + ' is never sold by the bot.';
+    const base = baseId(x.itemId);
+    const need = ownQuestNeed(base);
+    const free = x.count - need;
+    const count = Math.min(free, Number(m[1]) || free);
+    if (count <= 0) return 'Nothing to sell: ' + x.count + ' in the bag' + (need ? ', and quests need ' + need : '') + '.';
+    const sp = Number(x.item.sell_price) || 0;
+    let unit = Number(String(m[3] || '').replace(/,/g, '')) || Math.floor((Number(x.item.price) || sp * 2) * 0.9);
+    if (!(unit > 0)) return 'Give a price: sell ' + count + ' ' + name + ' at <$ each>.';
+    if (!Array.isArray(state.tgSell)) state.tgSell = [];
+    state.tgSell = state.tgSell.filter((e) => e.base !== base);
+    state.tgSell.push({ base, itemId: x.itemId, name, count, unit, at: now() });
+    C.tgSellAt = 0;
+    save();
+    const h = G.homeTown();
+    return 'Listing ' + count + '× ' + name + ' at $' + num(unit) + ' each on the ' + ((h && h.name) || 'home-town') + ' market ' + (G.inHomeTown() ? 'now' : 'next time it is there') + ' (2 days).';
+  }
+  async function tgSellPending() {
+    if (!Array.isArray(state.tgSell) || !state.tgSell.length || S().dryRun) return false;
+    const h = G.homeTown();
+    if (!h || !G.inHomeTown() || now() - (C.tgSellAt || 0) < 60000) return false;
+    C.tgSellAt = now();
+    let did = 0;
+    for (const e of state.tgSell.slice()) {
+      state.tgSell = state.tgSell.filter((x) => x !== e);
+      const have = G.bagCount(e.itemId) - ownQuestNeed(e.base);
+      const count = Math.min(e.count, have);
+      if (count <= 0) {
+        log('Not listed: ' + e.name + ' (none left to sell).', 'warn');
+        continue;
+      }
+      let r;
+      try {
+        r = await ajax('call', 'building_market', 'putup', { town_id: h.id, item_id: e.itemId, itemcount: count, auctioncount: 1, sellrights: 2, auctionlength: 2, description: '', direction: 'SELL', bidtype: 0, maxprice: e.unit * count });
+      } catch (err) {
+        r = { error: true, msg: err.message };
+      }
+      if (!r || r.error) {
+        log('Could not list ' + count + '× ' + e.name + ': ' + errText(r), 'warn');
+        continue;
+      }
+      did++;
+      log('Listed ' + count + '× ' + e.name + ' at the ' + h.name + ' market for $' + num(e.unit * count) + ' (sell command).', 'good');
+      noteExtra('market', 'Listed ' + count + '× ' + e.name + ' $' + num(e.unit * count) + ' (command)');
+    }
+    save();
+    return did > 0;
+  }
+  const tgStatusExtra = () =>
+    (state.pinJob ? '\nWork command: ' + state.pinJob.name + ' until ' + fmtWhen(state.pinJob.until) : '') +
+    (Array.isArray(state.tgSell) && state.tgSell.length ? '\nTo list at the home market: ' + state.tgSell.map((e) => e.count + '× ' + e.name + ' at $' + num(e.unit)).join(', ') : '');
 
   // ---- the daily meeting: at the same hour (UTC, so both computers agree whatever their clocks say) both characters
   // walk home and wait in town for a while. Your main character posts its orders and picks up; the helper
@@ -9632,6 +9927,8 @@
     }
     // Things that never touch your queue: turning in saloon quests, banking and selling while you stand in town,
     // crafting.
+    await tgTick(false); // telegram edition: commands and reports
+    await tgSellPending();
     if (await turnInHere()) return;
     if (await acquireQuests()) return;
     // v1.9.4: quest items are bought (and surplus sold) BEFORE the deposit: buying is paid from the cash you carry.
@@ -9848,6 +10145,14 @@
     return true;
   }
   async function tick() {
+    if (!busy && !state.running && S().tgOn && G.ready() && holdTabLock()) {
+      busy = true; // telegram edition: a stopped bot still reads its commands ("start")
+      try {
+        await tgTick(false);
+      } finally {
+        busy = false;
+      }
+    }
     if (busy || !state.running || !G.ready()) {
       if (UI.ready) UI.renderStatus();
       return;
@@ -10851,6 +11156,32 @@
       } else h += '<div class="muted">Pick "the main character" on the character you play, and "the helper" on the second one.</div>';
       return h + '</fieldset>';
     },
+    // Telegram edition: commands to the helpers and their answers (the main), or what a helper obeys (a helper).
+    tgHtml() {
+      const s = S();
+      const role = s.helperRole;
+      let h = '<fieldset><legend>Telegram commands</legend>';
+      if (role !== 'main' && role !== 'helper') return h + '<div class="muted">Pick "the main character" or "the helper" above first.</div></fieldset>';
+      h += UI.chk('tgOn', role === 'main' ? 'Send commands by telegram and collect the answers' : 'Obey command telegrams from ' + esc(s.mainName || 'the main character')) + UI.num('tgCheckMin', 'Check telegrams every this many minutes');
+      if (role === 'main') {
+        const names = tgHelperNames();
+        h += '<div class="row"><label>Helpers\' names</label><input type="text" data-s="tgHelpers" value="' + esc(s.tgHelpers || '') + '" placeholder="Helper1, Helper2" style="flex:2"></div>' +
+          '<textarea data-f="tgcmd" rows="3" style="width:100%" placeholder="one command per line: status · report · set farmmode xp · work Picking berries 3h · sell 10 Feather at 9"></textarea>' +
+          '<div class="row"><select data-f="tgto"><option value="*">to all helpers</option>' + names.map((n) => '<option value="' + esc(n) + '">to ' + esc(n) + '</option>').join('') + '</select><button data-a="tgsend">Send</button><button data-a="tgcheck">Check answers now</button></div>' +
+          '<div class="muted">The telegram goes out with the subject "AF: …". Each helper answers in the same telegram; its daily report comes as "AF report: …".</div>';
+        const inbox = Array.isArray(state.tgInbox) ? state.tgInbox : [];
+        h += '<div><b>Answers and reports</b></div>' + (inbox.length ? inbox.slice(0, 10).map((x) => '<details><summary>' + esc(x.from) + ' · ' + esc(x.subject) + ' · ' + fmtWhen(x.at) + '</summary><pre style="white-space:pre-wrap;font-size:11px;margin:2px 0">' + esc(x.text) + '</pre></details>').join('') : '<div class="muted">None yet.</div>');
+      } else {
+        const ran = Array.isArray(state.tgRan) ? state.tgRan : [];
+        const d = new Date(now());
+        const opt = (u) => '<option value="' + u + '"' + (Number(s.tgReportHourUtc) === u ? ' selected' : '') + '>' + pad2(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), u)).getHours()) + ':00 your time (' + pad2(u) + ':00 UTC)</option>';
+        h += UI.chk('tgActions', 'Obey commands that change things (start, stop, set, sell, work, skip, place, reskill)') +
+          '<div class="row"><label>Daily report to ' + esc(s.mainName || 'the main') + '</label><select data-s="tgReportHourUtc"><option value="-1"' + (Number(s.tgReportHourUtc) < 0 ? ' selected' : '') + '>off</option>' + Array.from({ length: 24 }, (_, u) => opt(u)).join('') + '</select><button data-a="tgreport">Send one now</button></div>' +
+          '<div class="muted">Only telegrams whose subject starts with "AF" and that ' + esc(s.mainName || 'the main character') + ' (player id ' + esc(s.mainId || '?') + ') wrote are run, one command per line; the answer goes back in the same telegram. Without the tick above: status, quests, log, energy, places and report only.</div>' +
+          '<div><b>Last commands</b></div>' + (ran.length ? ran.slice(0, 6).map((x) => '<div class="muted">' + fmtWhen(x.at) + ' · ' + esc(x.line) + '</div>').join('') : '<div class="muted">None yet.</div>');
+      }
+      return h + '</fieldset>';
+    },
     // The daily meeting in the home town (same hour on both computers: stored in UTC, shown in your own time).
     meetHtml() {
       const s = S();
@@ -11069,6 +11400,7 @@
       html = '';
       // Trades
       html += UI.roleHtml();
+      html += UI.tgHtml();
       html += '<fieldset><legend>Trades with ' + esc(isHelperChar() ? mainLabel() : s.helperName || 'a helper character') + '</legend>';
       if (!s.helperName && !isHelperChar()) {
         html += '<div class="muted">No helper character is set up (that is optional). If you play a second character in the same town, put its name under "Items from your helper" on the Items tab and tick "Ask … for items": buy orders then go up at your home market for it to fill.</div>';
@@ -11755,6 +12087,13 @@
       } else if (a === 'wearset') {
         wearSet(t.dataset.set).then((n) => log('Put on the ' + (t.dataset.set === 'saved' ? 'saved normal' : t.dataset.set) + ' clothes (' + (n || 0) + ' items changed).'));
         return;
+      } else if (a === 'tgsend' || a === 'tgcheck' || a === 'tgreport') {
+        // telegram edition
+        const body = UI.body();
+        const txt = body && body.querySelector('[data-f="tgcmd"]');
+        const to = body && body.querySelector('[data-f="tgto"]');
+        const job = a === 'tgsend' ? tgSendCommands(to ? to.value : '*', txt ? txt.value : '').then(() => txt && (txt.value = '')) : a === 'tgcheck' ? tgTick(true) : tgDailyReport(true);
+        job.catch((e) => log('Telegram: ' + e.message, 'warn')).then(() => UI.renderLevel(true));
       } else if (a === 'copyreport') {
         UI.copy('TW AutoFarm report\n' + reportText());
         return;
@@ -12149,7 +12488,8 @@
       else if (t.type === 'checkbox') S()[k] = t.checked;
       else if (t.type === 'number') S()[k] = Number(t.value);
       else S()[k] = t.value;
-      if (k === 'helperName' || k === 'mainName') S()[k] = String(t.value).trim();
+      if (k === 'helperName' || k === 'mainName' || k === 'tgHelpers') S()[k] = String(t.value).trim();
+      if (k === 'tgOn' && t.checked) C.tgAt = 0; // telegram edition: check right away
       if (k === 'helperRole') {
         // helper edition: the helper farms what the main orders and joins the daily meeting; the main asks for items
         if (t.value === 'helper') Object.assign(S(), { helperAsk: true, farmMaterials: true });
@@ -12222,6 +12562,9 @@
     'reskill                     what the one-time reskill would move, and the price',
     'reskill <dollars>           start it with that limit for the whole reskill (only with the owner\'s number)',
     'reskill stop                stop it',
+    'report                      the report since you left (levels, XP, money, quests, items)',
+    'work <job> [hours]          that job first for that long (default 2 h), then back to the plan; work stop ends it',
+    'sell [count] <item> [at <$ each>]   list it at the home market (now, or next time there; 2 days)',
     'start / stop                the bot on or off',
   ];
   const onOff = (v) => (/^(on|yes|true|1)$/i.test(v) ? true : /^(off|no|false|0)$/i.test(v) ? false : null);
@@ -12283,7 +12626,10 @@
     if (!/^(help|status|quests|log|energy|places)$/.test(cmd)) log('Command: ' + text, 'good');
     try {
       if (cmd === 'help' || cmd === '?') return CMD_HELP.join('\n');
-      if (cmd === 'status') return statusText();
+      if (cmd === 'status') return statusText() + tgStatusExtra();
+      if (cmd === 'report') return reportText() || 'Nothing in the report yet.';
+      if (cmd === 'work') return await workCommand(arg);
+      if (cmd === 'sell') return sellCommand(arg);
       if (cmd === 'quests') {
         try {
           await loadQuests(false);
@@ -12382,7 +12728,7 @@
     stop: () => setRunning(false),
     cmd: (t) => runCommand(t), // v2.1.4: the command box
     // exposed for the test harness
-    _: { deliverToMain, sendToMain, helperSide, mainOrders, syncMainStock, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
+    _: { tgTick, tgHelperTick, tgMainTick, tgSendCommands, tgDailyReport, tgCommand, workCommand, sellCommand, tgSellPending, pinnedJob, deliverToMain, sendToMain, helperSide, mainOrders, syncMainStock, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
       mixCrafting, dressForQueue, tripStep, tripPlaces, awayBankStop, maybeDepositAway, levelStart, levelLine, maybeUseItems, wearQuestItems, craftBlockers, fastestAnimal, parseStep, timeRuns, stepPlan, loadBuild, planBuild, feederRecipes, planAhead, giversHere, arriveHere, atGiver, maybeDuelNpc, parseSkills, setWear, unusedClothes, materialNeeds, planMaterials, wayStop, sellCandidates, maybeSell, maybeCraft, loadCraft, craftTargets, craftFocus, trackQueue, trackBag, reportSections, reportText, newReport, acquireQuests, visitGiver, dressFor, dressDefault, dressForTask, taskStarted, helperKeepsQuests, seedStock, questReserve, localDate, renderItemsHtml: () => UI.renderItems,
         setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, adviceOptions, adviceMeasured, adviceVerdict, recipeEconomics, oppRecord, oppBounty, questRewardXp, questRecipeFor, resolveSpot, itemNeeds, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea,
         noDuels, keyJobs, hpPerPoint, unlockGoals, pointText, skillGoals, placedPoints, shiftWeights, shiftPlan, shamanFromCode, shamanTpl, shamanPayload, watchShaman, learnShaman, queueShift, maybeShift, runShift, shiftTargets, gearSellCandidates, gearForShop, gearInUse, sellOnMarket, isHelperChar,

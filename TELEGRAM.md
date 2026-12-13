@@ -64,6 +64,7 @@ Then, on the Trades tab → **Telegram commands**:
 | `energy` | Energy used today by duels and by jobs |
 | `places` | The places quests ask for |
 | `upgrades` | The gear it keeps copies of for item upgrades, what's ready (3 of a level) and what's missing |
+| `skills` | The build, the next level's points, the goals, and the skills under and over their share (with and without gear) |
 | `help` | The full list |
 
 **Only with "Obey commands that change things"** on the helper:

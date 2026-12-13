@@ -3425,14 +3425,22 @@ test('balanced build (the default): points spread over duel skills, the best XP 
   assert.ok(Math.max.apply(null, vals) <= 12, 'no skill gets most of the points: ' + JSON.stringify(p.skills));
   assert.ok(Object.keys(p.attrs).length >= 2, 'attribute points spread too: ' + JSON.stringify(p.attrs));
   // ten level-ups one at a time (1 attribute + 3 skill points each), as the bot hands them out
-  T.state.balGiven = { a: {}, s: {} };
+  // v2.3.0: each level's points land on the skills (as the game does) before the next level is planned
+  const ov = T.caches.skillOv;
+  const got = {};
+  const gotA = {};
   for (let i = 0; i < 10; i++) {
     const lv = T._.skillPlanFor(1, 3);
-    for (const k of Object.keys(lv.attrs)) T.state.balGiven.a[k] = (T.state.balGiven.a[k] || 0) + lv.attrs[k];
-    for (const k of Object.keys(lv.skills)) T.state.balGiven.s[k] = (T.state.balGiven.s[k] || 0) + lv.skills[k];
+    for (const k of Object.keys(lv.skills)) {
+      ov.skills[k] = (Number(ov.skills[k]) || 0) + lv.skills[k];
+      got[k] = (got[k] || 0) + lv.skills[k];
+    }
+    for (const a of Object.keys(lv.attrs)) {
+      ov.attrs[a] = (Number(ov.attrs[a]) || 0) + lv.attrs[a];
+      gotA[a] = (gotA[a] || 0) + lv.attrs[a];
+    }
   }
-  const got = T.state.balGiven.s;
-  assert.ok(Object.keys(got).length >= 6 && Math.max.apply(null, Object.values(got)) <= 9, 'spread over ten levels: ' + JSON.stringify(got) + ' ' + JSON.stringify(T.state.balGiven.a));
+  assert.ok(Object.keys(got).length >= 6 && Math.max.apply(null, Object.values(got)) <= 9, 'spread over ten levels: ' + JSON.stringify(got) + ' ' + JSON.stringify(gotA));
   const mix = T._.balancedWeights();
   assert.ok(mix.health > 0 && mix.aim > 0 && mix.punch > 0, JSON.stringify(mix));
 });
@@ -4459,11 +4467,11 @@ test('v2.0.6 jobs build: job skills first, then health, riding, duels last; new 
   const sum = Object.values(w).reduce((a, b) => a + b, 0);
   assert.ok(Math.abs(sum - 1) < 1e-9, 'shares add up to 1: ' + sum);
   assert.ok(['strength', 'flexibility', 'dexterity', 'charisma'].includes(T._.jobsAttr()));
-  // new level points: the attribute to the jobs attribute, 3 skill points by the jobs build
+  // new level points: the attribute furthest below its share of the jobs build (v2.3.0), 3 skill points by the jobs build
   T.state.settings.skillFocus = 'jobs';
   assert.equal(T._.skillFocusNow(), 'jobs');
   const p = T._.skillPlanFor(1, 3);
-  assert.deepEqual(Object.keys(p.attrs), [T._.jobsAttr()]);
+  assert.deepEqual(Object.keys(p.attrs), Object.keys(T._.goalAttrs(1, T._.jobsWeights())));
   assert.equal(Object.values(p.skills).reduce((a, b) => a + b, 0), 3);
   assert.match(p.notes.join(' '), /jobs & quests build/);
   // on a character without duels: no duel-only skills in it
@@ -5407,4 +5415,33 @@ test('v2.2.0 upgrades: your own upgrade in the game window is recorded for diagn
   assert.equal(up.params.item_id, 510000);
   assert.equal(up.cash0, 2000);
   assert.match(logText(T), /Saw your item upgrade \(item 510000\)/);
+});
+
+
+// ---------------------------------------------------------------- v2.3.0: goal-based skill points
+test('v2.3.0 skills: a skill your gear already lifts gets fewer points; what you lack gets more; with and without gear shown', async () => {
+  const { g, T } = boot();
+  const ov = T._.skillOvFrom({ open_attrPoints: 0, open_skillPoints: 0, attributes: { strength: 5, flexibility: 5, dexterity: 5, charisma: 5 }, skills: { ride: 60, health: 60, aim: 50 }, skillBonuspoints: { ride: 230 }, attributeBonuspoints: { charisma: 4 } });
+  assert.equal(ov.bonus.ride, 230);
+  assert.equal(ov.bonus.trade, 4, 'an attribute bonus adds to its five skills');
+  assert.equal(ov.attrBonus.charisma, 4);
+  const w = { ride: 1, health: 1, aim: 1 };
+  // with gear (counted half): Riding 60 + 115 is far over its third: nothing for it
+  const withGear = T._.goalPoints(3, w, T._.skillHave(ov));
+  assert.ok(!withGear.ride, JSON.stringify(withGear));
+  assert.equal((withGear.aim || 0) + (withGear.health || 0), 3);
+  assert.ok((withGear.aim || 0) <= 2, 'at most 60 % of a batch to one skill (2 of 3)');
+  // without the gear Riding would get one
+  const noGear = T._.goalPoints(3, w, { ride: 60, health: 60, aim: 50 });
+  assert.equal(noGear.ride, 1, JSON.stringify(noGear));
+  // the plan and the text: the balanced build, with what the gear adds
+  await T._.loadJobs(true);
+  T.caches.skillOv = T._.skillOvFrom({ open_attrPoints: 0, open_skillPoints: 0, attributes: { strength: 9, flexibility: 9, dexterity: 4, charisma: 3 }, skills: { build: 25, punch: 19, tough: 9, health: 13, dodge: 15, reflex: 11, aim: 10, shot: 4, hide: 18, ride: 60, endurance: 12, finger_dexterity: 8, animal: 6, pitfall: 11 }, skillBonuspoints: { ride: 290 } });
+  T.state.settings.skillFocus = 'balanced';
+  const p = T._.skillPlanFor(1, 3);
+  assert.ok(!p.skills.ride, 'Riding 60 + 290 gear gets no new point: ' + JSON.stringify(p.skills));
+  assert.match(p.notes.join(' '), /balanced build: to what is furthest below its share/);
+  const txt = T._.skillsText();
+  assert.match(txt, /Your gear adds: Riding \+290 \(yours 60\)/);
+  assert.match(txt, /Furthest below their share/);
 });

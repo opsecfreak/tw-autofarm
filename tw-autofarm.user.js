@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TW AutoFarm - quest items, XP grind, task chain
 // @namespace    twaf.local
-// @version      2.2.0
+// @version      2.3.0
 // @homepage     https://github.com/opsecfreak/tw-autofarm
 // @supportURL   https://github.com/opsecfreak/tw-autofarm/issues
 // @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/helper/tw-autofarm.user.js
@@ -31,7 +31,7 @@
   'use strict';
   const TEST = !!window.__TWAF_TEST__;
   if (window.TWAF && window.TWAF.version && !TEST) return; // already running in this page
-  const VERSION = '2.2.0 helper';
+  const VERSION = '2.3.0 helper';
 
   // ---------------------------------------------------------------- constants & defaults
   const DUR_KEYS = ['short', 'middle', 'long']; // 15 s, 10 min, 1 h
@@ -4175,7 +4175,9 @@
     if (focus === 'duel') aTarget = duelAttr();
     if (focus === 'xp' && !xpT) aTarget = duelAttr();
     if (focus === 'jobs') aTarget = jobsAttr();
-    if (focus === 'balanced' && freeA > 0) Object.assign(attrs, balancedAttrs(freeA));
+    // v2.3.0: the balanced and jobs builds: attribute points to the attribute furthest below its share (gear counted half)
+    if ((focus === 'balanced' || focus === 'jobs') && freeA > 0 && C.skillOv) Object.assign(attrs, goalAttrs(freeA, focus === 'jobs' ? jobsWeights() : balancedWeights()));
+    else if (focus === 'balanced' && freeA > 0) Object.assign(attrs, balancedAttrs(freeA));
     else if (freeA > 0) attrs[aTarget] = freeA;
     let leftS = freeS;
     const maxUnlock = Math.max(0, Number(s.skillUnlockMax) || 0);
@@ -4203,6 +4205,17 @@
       let short = xpT.short - leftS * Number(xpT.weights[xpT.skill] || 1);
       for (const k of Object.keys(xpT.weights)) if (SKILL_ATTR[k] && attrs[SKILL_ATTR[k]]) short -= attrs[SKILL_ATTR[k]] * Number(xpT.weights[k]);
       notes.push('working towards ' + xpT.job.name + ' (' + xpT.xp.toFixed(1) + ' XP per energy, your best now ' + xpT.best.toFixed(1) + ')' + (short <= 0 ? ': it opens now' : ': ' + Math.ceil(short) + ' labor points to go'));
+      leftS = 0;
+    }
+    if (leftS > 0 && (focus === 'balanced' || focus === 'jobs') && C.skillOv) {
+      // v2.3.0: to the skills furthest below their share, counting what you have (gear half) and what is planned above
+      const have = skillHave();
+      for (const k of Object.keys(skills)) have[k] = (Number(have[k]) || 0) + skills[k];
+      for (const k of Object.keys(attrs)) for (const sk of Object.keys(SKILL_ATTR)) if (SKILL_ATTR[sk] === k) have[sk] = (Number(have[sk]) || 0) + attrs[k];
+      const add = goalPoints(leftS, focus === 'jobs' ? jobsWeights() : balancedWeights(), have, {});
+      for (const k of Object.keys(add)) skills[k] = (skills[k] || 0) + add[k];
+      const top = Object.keys(add).sort((a, b) => add[b] - add[a]).map((k) => SKILL_NAME[k]);
+      notes.push((focus === 'jobs' ? 'jobs & quests build' : 'balanced build') + ': to what is furthest below its share (' + top.join(', ') + '; gear counted half)');
       leftS = 0;
     }
     if (leftS > 0 && focus === 'balanced') {
@@ -4254,7 +4267,7 @@
     const freeA = Math.max(0, Number(r.open_attrPoints) || 0);
     const freeS = Math.max(0, Number(r.open_skillPoints) || 0);
     state.skillSeen = { a: freeA, s: freeS, at: now(), build: Number(r.skills && r.skills.build) || 0 };
-    C.skillOv = { at: now(), attrs: r.attributes || {}, skills: r.skills || {}, freeA, freeS, raw: r };
+    C.skillOv = skillOvFrom(r); // v2.3.0: with what your gear adds
     if (!freeA && !freeS) return false;
     // v1.9.7: points freed at the shaman for a queued shift go where the shift says first.
     const shTo = shiftTargets(freeS);
@@ -7909,6 +7922,93 @@
     }
     return out;
   }
+  // ---- v2.3.0 goal-based points (the balanced and the jobs build). Each point goes to the skill furthest below its share
+  // of the build, counting the skill as you have it: your own points plus HALF of what clothes, sets and buffs add (they
+  // aren't always on). A skill your gear already lifts far over its share (Riding 350 on a good horse) gets nothing until
+  // the others catch up; a skill nothing lifts gets more. Within one batch no skill takes more than 60 % (at least 2), so
+  // a level's points spread. Attribute points the same way, by the share of their five skills.
+  const BONUS_CREDIT = 0.5;
+  // The skill overview: {attrs, skills (your points; an attribute adds to its five skills), bonus (clothes, sets and buffs,
+  // per skill, attribute bonuses included), attrBonus, freeA, freeS}.
+  function skillOvFrom(r) {
+    const bonus = {};
+    const attrBonus = {};
+    for (const k of Object.keys(r.skillBonuspoints || {})) bonus[k] = (bonus[k] || 0) + (Number(r.skillBonuspoints[k]) || 0);
+    for (const a of Object.keys(r.attributeBonuspoints || {})) {
+      attrBonus[a] = Number(r.attributeBonuspoints[a]) || 0;
+      for (const k of Object.keys(SKILL_ATTR)) if (SKILL_ATTR[k] === a) bonus[k] = (bonus[k] || 0) + attrBonus[a];
+    }
+    return { at: now(), attrs: r.attributes || {}, skills: r.skills || {}, bonus, attrBonus, freeA: Math.max(0, Number(r.open_attrPoints) || 0), freeS: Math.max(0, Number(r.open_skillPoints) || 0), raw: r };
+  }
+  // Each skill as the goal build counts it: yours + half of the gear bonus.
+  function skillHave(ov) {
+    ov = ov || C.skillOv;
+    const out = {};
+    if (!ov) return out;
+    for (const k of Object.keys(SKILL_ATTR)) out[k] = (Number(ov.skills && ov.skills[k]) || 0) + BONUS_CREDIT * (Number(ov.bonus && ov.bonus[k]) || 0);
+    return out;
+  }
+  // n points over the build's weights: each to the key furthest below its share of the total (gap = share x total - have).
+  function gapPick(n, mix, cur, out) {
+    const keys = Object.keys(mix).filter((k) => mix[k] > 0);
+    if (!keys.length) return out;
+    const cap = Math.max(2, Math.ceil(n * 0.6));
+    let total = keys.reduce((a, k) => a + cur(k), 0);
+    for (let i = 0; i < n; i++) {
+      total += 1;
+      let pick = '';
+      let best = -Infinity;
+      for (const pass of [true, false]) {
+        for (const k of keys) {
+          if (pass && keys.length > 1 && (out[k] || 0) >= cap) continue;
+          const gap = mix[k] * total - cur(k);
+          if (gap > best) {
+            best = gap;
+            pick = k;
+          }
+        }
+        if (pick) break;
+      }
+      if (!pick) break;
+      out[pick] = (out[pick] || 0) + 1;
+    }
+    return out;
+  }
+  function goalPoints(n, w, have, planned) {
+    const mix = normW(w);
+    const out = {};
+    return gapPick(n, mix, (k) => (Number(have[k]) || 0) + (Number(planned && planned[k]) || 0) + (out[k] || 0), out);
+  }
+  function goalAttrs(n, w, ov) {
+    ov = ov || C.skillOv;
+    const mix = normW(w);
+    const by = {};
+    for (const k of Object.keys(mix)) by[SKILL_ATTR[k]] = (by[SKILL_ATTR[k]] || 0) + mix[k];
+    const out = {};
+    const have = (a) => (Number(ov && ov.attrs && ov.attrs[a]) || 0) + BONUS_CREDIT * (Number(ov && ov.attrBonus && ov.attrBonus[a]) || 0) + (out[a] || 0);
+    return gapPick(n, by, have, out);
+  }
+  const buildWeightsNow = () => (skillFocusNow() === 'jobs' ? jobsWeights() : balancedWeights());
+  // The Skills tab and the "skills" command: per skill of the build, yours, what gear adds, its share and how far below.
+  function skillGapRows() {
+    const ov = C.skillOv;
+    if (!ov) return [];
+    const mix = normW(buildWeightsNow());
+    const have = skillHave(ov);
+    const total = Object.keys(mix).reduce((a, k) => a + (have[k] || 0), 0);
+    return Object.keys(mix)
+      .map((k) => ({ k, name: SKILL_NAME[k], own: Number(ov.skills[k]) || 0, gear: Number(ov.bonus && ov.bonus[k]) || 0, share: mix[k], target: Math.round(mix[k] * total), gap: Math.round(mix[k] * total - (have[k] || 0)) }))
+      .sort((a, b) => b.gap - a.gap);
+  }
+  function skillsText() {
+    const rows = skillGapRows();
+    if (!rows.length) return 'The skills are not read yet (open the Skills tab once).';
+    const p = skillPlanFor(1, 3);
+    const nx = Object.keys(p.attrs).map((k) => p.attrs[k] + ' → ' + SKILL_NAME[k]).concat(Object.keys(p.skills).map((k) => p.skills[k] + ' → ' + SKILL_NAME[k])).join(', ');
+    const goals = skillGoals().map((g) => '- ' + g.text);
+    return 'Build: ' + focusLabel(skillFocusNow()) + '\nNext level: ' + (nx || '—') + (p.notes.length ? ' (' + p.notes.join('; ') + ')' : '') + '\nGoals:\n' + goals.join('\n') + '\nFurthest below their share (yours + gear, gear counted half):\n' + rows.slice(0, 8).map((r) => '  ' + r.name + ' ' + r.own + (r.gear ? ' + ' + r.gear + ' gear' : '') + ' · share ' + Math.round(r.share * 100) + ' % · ' + (r.gap > 0 ? r.gap + ' below' : 'at or over its share')).join('\n') + (rows.some((r) => r.gap < -20) ? '\nOver their share (no new points): ' + rows.filter((r) => r.gap < -20).map((r) => r.name + ' ' + r.own + (r.gear ? ' + ' + r.gear + ' gear' : '')).join(', ') : '');
+  }
+
   // ---- v2.0.6 the "jobs & quests first" build (you asked it for the secondary): the skills of your best jobs per
   // energy, of the jobs your quests and your crafting materials need and of the next job worth opening (60 %); health,
   // toughness, reflex (15 %: less HP lost at work, less sleeping); riding (10 %: the long quest walks); duel skills
@@ -7982,12 +8082,7 @@
       r = { error: true, msg: e.message };
     }
     if (!r || r.error) return { error: errText(r) };
-    // v2.1.0: what your clothes, sets and buffs add (an attribute bonus adds to its five skills): a restructure
-    // is planned without it (you: "assume no bonus").
-    const bonus = {};
-    for (const k of Object.keys(r.skillBonuspoints || {})) bonus[k] = (bonus[k] || 0) + (Number(r.skillBonuspoints[k]) || 0);
-    for (const a of Object.keys(r.attributeBonuspoints || {})) for (const k of Object.keys(SKILL_ATTR)) if (SKILL_ATTR[k] === a) bonus[k] = (bonus[k] || 0) + (Number(r.attributeBonuspoints[a]) || 0);
-    C.skillOv = { at: now(), attrs: r.attributes || {}, skills: r.skills || {}, bonus, freeA: Math.max(0, Number(r.open_attrPoints) || 0), freeS: Math.max(0, Number(r.open_skillPoints) || 0), raw: r };
+    C.skillOv = skillOvFrom(r);
     return C.skillOv;
   }
   // The shaman (Skills tab): how many points of a skill you put there yourself (the skill minus what its attribute
@@ -8143,6 +8238,11 @@
       else out.push({ kind: 'duel', text: 'Duels (' + duelStyle() + '): duel skills ' + Math.round(score) + ' (weighted). They are never lowered at the shaman; new points go first where they help duels and jobs both' });
     } else if (noDuels()) out.push({ kind: 'duel', text: 'No duels on this character: duel skills count only where your jobs use them' });
     if (ov) out.push({ kind: 'hp', text: 'Health ' + (Number(ov.skills.health) || 0) + ': max HP ' + G.maxHealth() + ' (+' + hpPerPoint() + ' per point)' });
+    // v2.3.0: the skills your gear lifts most (counted half for new points: gear isn't always on)
+    if (ov && ov.bonus) {
+      const lifted = Object.keys(ov.bonus).filter((k) => SKILL_NAME[k] && Number(ov.bonus[k]) >= 10).sort((a, b) => ov.bonus[b] - ov.bonus[a]).slice(0, 4);
+      if (lifted.length) out.push({ kind: 'gear', text: 'Your gear adds: ' + lifted.map((k) => SKILL_NAME[k] + ' +' + ov.bonus[k] + ' (yours ' + (Number(ov.skills[k]) || 0) + ')').join(', ') + '. New points count it half, so these get fewer' });
+    }
     return out;
   }
   // Points put into each skill by hand (the skill minus what its attribute gives).
@@ -11431,6 +11531,11 @@
         const txt = Object.keys(p.attrs).map((k) => p.attrs[k] + ' → ' + SKILL_NAME[k]).concat(Object.keys(p.skills).map((k) => p.skills[k] + ' → ' + SKILL_NAME[k])).join(', ');
         html += '<div>Next level: ' + esc(txt || '—') + (p.notes.length ? ' <span class="muted">(' + esc(p.notes.join('; ')) + ')</span>' : '') + '</div>';
         if (ov.freeA || ov.freeS) html += '<div class="row"><b>Unspent: ' + ov.freeA + ' attribute, ' + ov.freeS + ' skill points</b><button data-a="spendnow">Spend them now</button></div>';
+        if (focus === 'balanced' || focus === 'jobs') {
+          // v2.3.0: where new points go, with and without gear
+          const rows = skillGapRows();
+          if (rows.length) html += '<details' + ((state.ui.secs || {}).skillgaps ? ' open' : '') + ' data-sec="skillgaps"><summary>Where new points go (yours + gear, gear counted half)</summary><table style="width:100%;border-collapse:collapse;font-size:11px"><tr><th align="left">Skill</th><th>Yours</th><th>+ gear</th><th>Share</th><th>Below</th></tr>' + rows.map((r) => '<tr' + (r.gap > 0 ? '' : ' class="muted"') + '><td>' + esc(r.name) + '</td><td align="center">' + r.own + '</td><td align="center">' + (r.gear ? '+' + r.gear : '') + '</td><td align="center">' + Math.round(r.share * 100) + ' %</td><td align="center">' + (r.gap > 0 ? r.gap : 'over') + '</td></tr>').join('') + '</table><div class="muted">Each new point goes to the skill furthest below its share. A skill your gear already lifts (a horse for Riding) counts half its bonus, so it gets fewer points; skills nothing lifts get more. No skill takes more than 60 % of a batch.</div></details>';
+        }
       }
       html += '</fieldset>';
       html += UI.reskillBox(ov);
@@ -12486,6 +12591,7 @@
     'reskill <dollars>           start it with that limit for the whole reskill (only with the owner\'s number)',
     'reskill stop                stop it',
     'upgrades                    the gear it keeps copies of for upgrades, and what is ready (3 of a level)',
+    'skills                      the build, the goals, where the next points go (yours and with gear)',
     'start / stop                the bot on or off',
   ];
   const onOff = (v) => (/^(on|yes|true|1)$/i.test(v) ? true : /^(off|no|false|0)$/i.test(v) ? false : null);
@@ -12562,6 +12668,11 @@
       }
       if (cmd === 'energy') return 'Today: duels ' + duelEnergyToday() + ' energy, jobs and construction ' + workEnergyToday() + '. Duels may use at most ' + (Number(S().duelEnergyPct) || 0) + ' % (0 = no limit). Max energy ' + G.maxEnergy() + ' (100 for everyone; 150 only with the "More energy" premium).';
       if (cmd === 'upgrades') return upgradesText();
+      if (cmd === 'skills') {
+        await loadSkillOverview(true);
+        if (!C.jobs) await loadJobs();
+        return skillsText();
+      }
       if (cmd === 'places') return placesText();
       if (cmd === 'start' || cmd === 'stop') {
         setRunning(cmd === 'start');
@@ -12647,7 +12758,7 @@
     stop: () => setRunning(false),
     cmd: (t) => runCommand(t), // v2.1.4: the command box
     // exposed for the test harness
-    _: { deliverToMain, sendToMain, helperSide, mainOrders, syncMainStock, upgradeTargets, upgradeable, upCopies, upSpare, maybeUpgradeBuy, upgradesText, watchUpgrade, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
+    _: { deliverToMain, sendToMain, helperSide, mainOrders, syncMainStock, upgradeTargets, upgradeable, upCopies, upSpare, maybeUpgradeBuy, upgradesText, watchUpgrade, goalPoints, goalAttrs, skillHave, skillGapRows, skillsText, skillOvFrom, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
       mixCrafting, dressForQueue, tripStep, tripPlaces, awayBankStop, maybeDepositAway, levelStart, levelLine, maybeUseItems, wearQuestItems, craftBlockers, fastestAnimal, parseStep, timeRuns, stepPlan, loadBuild, planBuild, feederRecipes, planAhead, giversHere, arriveHere, atGiver, maybeDuelNpc, parseSkills, setWear, unusedClothes, materialNeeds, planMaterials, wayStop, sellCandidates, maybeSell, maybeCraft, loadCraft, craftTargets, craftFocus, trackQueue, trackBag, reportSections, reportText, newReport, acquireQuests, visitGiver, dressFor, dressDefault, dressForTask, taskStarted, helperKeepsQuests, seedStock, questReserve, localDate, renderItemsHtml: () => UI.renderItems,
         setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, adviceOptions, adviceMeasured, adviceVerdict, recipeEconomics, oppRecord, oppBounty, questRewardXp, questRecipeFor, resolveSpot, itemNeeds, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea,
         noDuels, keyJobs, hpPerPoint, unlockGoals, pointText, skillGoals, placedPoints, shiftWeights, shiftPlan, shamanFromCode, shamanTpl, shamanPayload, watchShaman, learnShaman, queueShift, maybeShift, runShift, shiftTargets, gearSellCandidates, gearForShop, gearInUse, sellOnMarket, isHelperChar,

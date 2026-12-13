@@ -5227,6 +5227,105 @@ test('v2.1.5 level profiles: a new install picks by level; auto moves to 40+ at 
   assert.equal(c.T.state.settings.craftWhenIdle, false);
 });
 
+// ---------------------------------------------------------------- helper edition (branch "helper")
+const helperGame = (extra) => (g) => {
+  g.bagList = true;
+  g.Character.position = { x: HOME.x, y: HOME.y };
+  g.itemDefs[2120000] = { item_id: 2120000, name: 'Feather', type: 'yield', usetype: 'none', price: 10, sell_price: 4 };
+  g.itemDefs[2122000] = { item_id: 2122000, name: 'Corn', type: 'yield', usetype: 'none', price: 8, sell_price: 3 };
+  g.bag[2120000] = 13;
+  g.bag[2122000] = 2;
+  const at = { auction_ends_in: 999, market_town_x: HOME.x, market_town_y: HOME.y, direction: 'BUY' };
+  g.marketBuy = [
+    Object.assign({ market_offer_id: 7, item_id: 2120000, item_count: 10, max_price: 90, seller_player_id: 777 }, at), // the main's
+    Object.assign({ market_offer_id: 8, item_id: 2120000, item_count: 5, max_price: 200, seller_player_id: 555 }, at), // someone else's
+    Object.assign({ market_offer_id: 9, item_id: 2122000, item_count: 5, max_price: 30, seller_player_id: 777 }, at), // the main's, not enough in the bag
+    Object.assign({ market_offer_id: 10, item_id: 2120000, item_count: 1, max_price: 9, seller_player_id: 777 }, at, { market_town_x: 9999, market_town_y: 9999, market_town_name: 'Far town' }), // another town
+  ];
+  if (extra) extra(g);
+};
+
+test('helper edition: the helper fills only the main character\'s orders at the home market, and farms the rest', async () => {
+  const { g, T } = boot(helperGame());
+  Object.assign(T.state.settings, { helperRole: 'helper', mainName: 'MainChar', mainId: 777, helperName: '' });
+  assert.equal(T._.isHelperChar(), true);
+  await T._.helperSide();
+  const bids = g.calls.filter((c) => c[2] === 'bid');
+  assert.deepEqual(bids.map((c) => [c[3].market_offer_id, c[3].direction, c[3].bid]), [[7, 'BUY', 90]], 'only the main\'s Feather order (not the $200 one, not the other town)');
+  assert.ok(g.calls.some((c) => c[2] === 'fetch_all'), 'the money it paid is picked up');
+  assert.match(logText(T), /Delivered 10× Feather to MainChar \(its buy order, \$90\)/);
+  assert.deepEqual(T.state.materials.map((m) => [m.id, m.count]), [[2122, 5]], 'the Corn it ordered is farmed; the delivered Feathers are off the list');
+  // the order is gone: the next read takes the Corn off the stock list too
+  g.marketBuy = [];
+  T.state.mainOrders = {};
+  T.state.settings.deliverOrders = true;
+  await T._.deliverToMain().then(() => {}); // within 10 minutes: not read again
+  assert.equal(T.state.materials.length, 1);
+});
+
+test('helper edition: its own quests keep what they need; nothing without the main\'s id or the helper role', async () => {
+  const a = boot(helperGame((g) => (g.quests = [{ id: 1, title: 'Pillow (Bedtime)', accepted: true, finishable: false, requirements: [req('Feather 0/4', 'inventory_changed', 2120000, 4)] }])));
+  Object.assign(a.T.state.settings, { helperRole: 'helper', mainName: 'MainChar', mainId: 777 });
+  await a.T._.loadQuests(true);
+  await a.T._.helperSide();
+  assert.equal(a.g.calls.filter((c) => c[2] === 'bid').length, 0, '13 Feathers − 4 for its own quest = 9, the order wants 10');
+  const b = boot(helperGame());
+  Object.assign(b.T.state.settings, { helperRole: 'helper', mainName: 'MainChar', mainId: 0 });
+  await b.T._.helperSide();
+  assert.equal(b.g.calls.filter((c) => c[2] === 'bid').length, 0, 'no id: no orders recognised');
+  const c = boot(helperGame());
+  Object.assign(c.T.state.settings, { helperRole: 'main', mainId: 777, helperName: 'HelperChar' });
+  assert.equal(c.T._.isHelperChar(), false);
+  await c.T._.helperSide();
+  assert.equal(c.g.calls.filter((x) => x[2] === 'bid').length, 0, 'the main character never delivers');
+});
+
+test('helper edition: bank money above the floor goes to the main character, only when ticked; refusals wait', async () => {
+  const transferGame = (reply) => (g) => {
+    g.Character.position = { x: HOME.x, y: HOME.y };
+    g.Character.deposit = 1000;
+    const orig = g.Ajax.remoteCall;
+    g.Ajax.remoteCall = function (win, action, params, cb) {
+      if (win === 'building_bank' && action === 'transfer') {
+        g.calls.push(['call', win, action, params]);
+        return cb(reply(params));
+      }
+      return orig.apply(this, arguments);
+    };
+  };
+  // off by default
+  const off = boot(transferGame(() => ({ error: false })));
+  Object.assign(off.T.state.settings, { helperRole: 'helper', mainName: 'MainChar', mainId: 777 });
+  assert.equal(off.T.state.settings.sendBank, false);
+  await off.T._.sendToMain({ id: 55 });
+  assert.equal(off.g.calls.filter((c) => c[2] === 'transfer').length, 0);
+  // on: $1,000 banked, keep $300 → $700 goes, the fee is learned
+  const on = boot(transferGame(() => ({ success: true, fee: 35, deposit: 265 })));
+  Object.assign(on.T.state.settings, { helperRole: 'helper', mainName: 'MainChar', sendBank: true, sendKeep: 300, sendMin: 200 });
+  await on.T._.sendToMain({ id: 55 });
+  const t = on.g.calls.filter((c) => c[2] === 'transfer');
+  assert.equal(t.length, 1);
+  assert.deepEqual([t[0][3].player, t[0][3].dollar, t[0][3].town_id, t[0][3].agree], ['MainChar', 700, 55, true]);
+  assert.equal(on.T.state.mainSent, 700);
+  assert.equal(on.T.state.sendFeeRate, 0.05);
+  assert.equal(on.g.Character.deposit, 265);
+  assert.match(logText(on.T), /Sent \$700 from the bank to MainChar \(fee \$35\)/);
+  // below the floor: nothing
+  const low = boot(transferGame(() => ({ success: true })));
+  Object.assign(low.T.state.settings, { helperRole: 'helper', mainName: 'MainChar', sendBank: true, sendKeep: 300, sendMin: 200 });
+  low.g.Character.deposit = 450;
+  await low.T._.sendToMain({ id: 55 });
+  assert.equal(low.g.calls.filter((c) => c[2] === 'transfer').length, 0, '$150 over the floor is under the $200 minimum');
+  // refused for the fee: both agree forms tried, a higher fee assumed, a retry in 15 minutes
+  const no = boot(transferGame(() => ({ error: true, msg: 'You do not have enough money' })));
+  Object.assign(no.T.state.settings, { helperRole: 'helper', mainName: 'MainChar', sendBank: true, sendKeep: 300, sendMin: 200 });
+  await no.T._.sendToMain({ id: 55 });
+  assert.deepEqual(no.g.calls.filter((c) => c[2] === 'transfer').map((c) => c[3].agree), [true, 1]);
+  assert.equal(no.T.state.sendFeeRate, 0.1);
+  assert.ok(no.T.state.sendNext > Date.now() + 14 * 60000 && no.T.state.sendNext < Date.now() + 16 * 60000);
+  assert.match(logText(no.T), /Bank transfer to MainChar refused: You do not have enough money/);
+});
+
 // ---------------------------------------------------------------- v2.2.0: item upgrades
 const upGame = (extra) => (g) => {
   g.bagList = true;

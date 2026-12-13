@@ -4,9 +4,9 @@
 // @version      2.3.0
 // @homepage     https://github.com/opsecfreak/tw-autofarm
 // @supportURL   https://github.com/opsecfreak/tw-autofarm/issues
-// @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
-// @downloadURL  https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
-// @description  Reads your open quests, farms the items they need at the right jobs, crafts for your profession, grinds XP when nothing is needed, sleeps when out of energy or hurt, and keeps a report of everything it did while you were away.
+// @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/helper/tw-autofarm.user.js
+// @downloadURL  https://raw.githubusercontent.com/opsecfreak/tw-autofarm/helper/tw-autofarm.user.js
+// @description  Helper edition (a main character plus a helper character in the same town). Reads your open quests, farms the items they need at the right jobs, crafts for your profession, grinds XP when nothing is needed, sleeps when out of energy or hurt, and keeps a report of everything it did while you were away.
 // @include      https://*.the-west.*/game.php*
 // @include      http://*.the-west.*/game.php*
 // @match        https://*.the-west.net/game.php*
@@ -31,7 +31,7 @@
   'use strict';
   const TEST = !!window.__TWAF_TEST__;
   if (window.TWAF && window.TWAF.version && !TEST) return; // already running in this page
-  const VERSION = '2.3.0';
+  const VERSION = '2.3.0 helper';
 
   // ---------------------------------------------------------------- constants & defaults
   const DUR_KEYS = ['short', 'middle', 'long']; // 15 s, 10 min, 1 h
@@ -193,6 +193,14 @@
     helperDays: 3, // ...how long an order stays up
     meetHourUtc: -1, // daily meeting with the helper character in the home town, at this hour UTC (-1 = off)
     meetWaitMin: 30, // ...how long both wait in town
+    // Helper edition (Trades tab -> Main and helper): which character this is, and the helper's side.
+    helperRole: '', // 'main', 'helper', or '' (not set up: the helper is the character named in helperName, as before)
+    mainName: '', // on the helper: the main character's name (bank transfers go to this name)
+    mainId: 0, // on the helper: the main character's player id (its buy orders are recognised by it)
+    deliverOrders: true, // on the helper: sell into the main character's buy orders at the home market, and farm what it orders
+    sendBank: false, // on the helper: send bank money above sendKeep to the main character (bank transfer, in the home town)
+    sendKeep: 300, // ...keep this much in the bank
+    sendMin: 200, // ...send only when at least this much can go
     duelRisk: 'balanced', // Level up tab: duel risk vs reward ('off', 'safe', 'balanced', 'bold'); duels still need duelPlayers / duelNpc
     duelBuffs: 'close', // duel buff items: 'never', 'close' (only when a buff makes a close duel a good one), 'always'
     energyFirst: true, // out of energy: an energy item before sleeping (v2.1.0: on; crafted food counts)
@@ -5032,6 +5040,9 @@
     return Array.from(out.values()).filter((e) => e.want > e.have);
   }
   const isHelperChar = () => {
+    const role = S().helperRole; // helper edition: you say which character this is
+    if (role === 'helper') return true;
+    if (role === 'main') return false;
     const me = typeof Character !== 'undefined' && typeof Character.name === 'string' ? strip(Character.name).toLowerCase() : '';
     if (me) return me === String(S().helperName || '').toLowerCase();
     return !!(window.TWH && window.TWH.version); // name not shown: the helper script only runs on the helper character
@@ -5174,6 +5185,190 @@
     return hit ? hit.b : 0;
   }
 
+  // ---- helper edition: the helper character's side. In the home town it sells into the main character's buy orders
+  // (only those: the main's player id, at the home market), puts what the main ordered on its stock list so the XP
+  // grind farms it, picks up the money, and (only if you tick it) sends bank money above a floor to the main character
+  // by bank transfer. Its own quests keep what they need.
+  const mainLabel = () => String(S().mainName || '').trim() || 'the main character';
+  function ownQuestNeed(base) {
+    let n = 0;
+    for (const q of (C.quests && C.quests.list) || []) for (const r of q.reqs || []) if (!r.solved && (r.kind === 'item' || r.kind === 'wear') && baseId(r.itemId) === base) n += Number(r.count) || 1;
+    return n;
+  }
+  // The main character's buy orders at the home market (null: the market could not be read).
+  async function mainOrders() {
+    const mainId = Number(S().mainId) || 0;
+    if (!mainId) return [];
+    let list = await marketSearch('', true);
+    if (list == null) return null;
+    if (!list.length) {
+      // An empty search may list nothing: look for what it ordered before and what is in the bag.
+      const names = new Set(Object.values(state.mainOrders || {}).map((o) => o && o.name).filter(Boolean));
+      for (const x of sellCandidates().slice(0, 6)) names.add(x.name);
+      const gear = Array.from(new Set(bagGear().map((x) => x.name).filter(Boolean)));
+      if (gear.length) {
+        const st = (Number(state.mainGearRot) || 0) % gear.length;
+        for (let i = 0; i < Math.min(6, gear.length); i++) names.add(gear[(st + i) % gear.length]);
+        state.mainGearRot = st + 6;
+      }
+      for (const n of Array.from(names).slice(0, 14)) list = list.concat((await marketSearch(n, true)) || []);
+    }
+    const seen = new Set();
+    return list.filter((o) => {
+      if (!o.id || seen.has(o.id)) return false;
+      seen.add(o.id);
+      return o.seller === mainId && atHomeMarket(o) && o.buyNow > 0;
+    });
+  }
+  // What the main character ordered goes on the stock list (farmed during the XP grind); off again once the order is gone.
+  function syncMainStock(orders) {
+    if (!Array.isArray(state.materials)) state.materials = [];
+    if (!state.mainStock || typeof state.mainStock !== 'object') state.mainStock = {};
+    const want = {};
+    for (const o of orders) want[o.base] = (want[o.base] || 0) + o.count;
+    for (const b of Object.keys(want)) {
+      const m = state.materials.find((x) => baseId(x.id) === Number(b));
+      if (!m) {
+        state.materials.push({ id: Number(b), count: want[b] });
+        state.mainStock[b] = true;
+        log('Farming for ' + mainLabel() + ': ' + want[b] + '× ' + G.itemName(Number(b)) + ' is on the stock list (Items tab).', 'good');
+      } else if (state.mainStock[b]) m.count = want[b];
+    }
+    for (const b of Object.keys(state.mainStock)) {
+      if (want[b]) continue;
+      state.materials = state.materials.filter((x) => baseId(x.id) !== Number(b));
+      delete state.mainStock[b];
+    }
+  }
+  async function deliverToMain() {
+    const s = S();
+    if (!s.deliverOrders || s.dryRun || !(Number(s.mainId) > 0)) return false;
+    if (now() - (C.deliverAt || 0) < 10 * 60000) return false;
+    C.deliverAt = now();
+    const orders = await mainOrders();
+    if (orders == null) return false;
+    state.mainOrders = {};
+    for (const o of orders) state.mainOrders[o.id] = { name: G.itemName(o.itemId), base: o.base, count: o.count, price: o.buyNow };
+    state.mainOrdersAt = now();
+    syncMainStock(orders);
+    let did = 0;
+    for (const o of orders) {
+      const have = G.bagCount(o.itemId) - ownQuestNeed(o.base);
+      if (have < o.count) continue;
+      const name = G.itemName(o.itemId);
+      let r;
+      try {
+        r = await ajax('call', 'building_market', 'bid', { bidtype: 0, bid: o.buyNow, market_offer_id: o.id, direction: 'BUY' });
+      } catch (e) {
+        r = { error: true, msg: e.message };
+      }
+      if (!r || r.error) {
+        log('Could not deliver ' + o.count + '× ' + name + ' to ' + mainLabel() + ': ' + errText(r), 'warn');
+        continue;
+      }
+      did++;
+      delete state.mainOrders[o.id];
+      state.mainDelivered = (Number(state.mainDelivered) || 0) + o.count;
+      log('Delivered ' + o.count + '× ' + name + ' to ' + mainLabel() + ' (its buy order, $' + num(o.buyNow) + ').', 'good');
+      noteExtra('market', 'Delivered ' + o.count + '× ' + name + ' to ' + mainLabel());
+    }
+    if (did) {
+      await fetchAllMarket(); // the money it paid waits at the market
+      syncMainStock(Object.values(state.mainOrders));
+      save();
+    }
+    return did > 0;
+  }
+  // The bank balance: the top bar's, else from the bank (field names not seen live: several are tried).
+  async function bankBalance(h) {
+    const d = Number(Character.deposit);
+    if (Character.deposit != null && isFinite(d)) return Math.floor(d);
+    let r;
+    try {
+      r = await ajax('mode', 'building_bank', 'get_data', { town_id: h.id });
+    } catch (e) {
+      return null;
+    }
+    for (const k of ['deposit', 'own_deposit', 'balance', 'account', 'money_deposit']) {
+      const v = Number(r && r[k]);
+      if (r && r[k] != null && isFinite(v)) return Math.floor(v);
+    }
+    return null;
+  }
+  async function sendToMain(h) {
+    const s = S();
+    const to = String(s.mainName || '').trim();
+    if (!s.sendBank || !to || s.dryRun) return false;
+    if (now() < (Number(state.sendNext) || 0) || now() - (C.sendAt || 0) < 15 * 60000) return false;
+    C.sendAt = now();
+    const dep = await bankBalance(h);
+    if (dep == null) {
+      logOnce('sendbal', 'Bank transfers to ' + to + ': the bank balance is not known yet (it is read after the next deposit).', 'warn');
+      return false;
+    }
+    const avail = dep - Math.max(0, Number(s.sendKeep) || 0);
+    if (avail <= 0 || avail < Math.max(1, Number(s.sendMin) || 0)) return false;
+    const rate = Math.max(0, Math.min(0.5, Number(state.sendFeeRate) || 0));
+    const amount = Math.floor(avail / (1 + rate)); // the fee comes on top
+    if (amount <= 0) return false;
+    const tries = state.sendAgree != null ? [state.sendAgree] : [true, 1];
+    const errs = [];
+    let r = null;
+    let used = null;
+    for (const agree of tries) {
+      try {
+        r = await ajax('call', 'building_bank', 'transfer', { town_id: h.id, player: to, dollar: amount, purpose: 'Helper', agree });
+      } catch (e) {
+        r = { error: true, msg: e.message };
+      }
+      if (r && !r.error && r.success !== false) {
+        used = agree;
+        break;
+      }
+      errs.push(errText(r));
+    }
+    if (used == null) {
+      const msg = errs.filter((x, i) => errs.indexOf(x) === i).join(' / ');
+      state.sendNext = now() + 6 * 3600000;
+      if (/enough|insufficient|too little|not have/i.test(msg) && rate < 0.5) {
+        state.sendFeeRate = Math.min(0.5, rate + 0.1); // not enough for the amount and the fee: assume a higher fee
+        state.sendNext = now() + 15 * 60000;
+      }
+      state.sendError = msg;
+      log('Bank transfer to ' + to + ' refused: ' + msg + '. Next try ' + fmtWhen(state.sendNext) + '.', 'warn');
+      save();
+      return false;
+    }
+    state.sendAgree = used;
+    state.sendError = '';
+    let fee = Number(r.fee);
+    if (r.deposit != null && isFinite(Number(r.deposit))) {
+      const after = Number(r.deposit);
+      try {
+        if (typeof Character.setDeposit === 'function') Character.setDeposit(after);
+        else Character.deposit = after;
+      } catch (e) {
+        /* the top bar catches up on the next reload */
+      }
+      if (!isFinite(fee)) fee = Math.max(0, dep - after - amount);
+    }
+    if (!isFinite(fee)) fee = 0;
+    state.sendFeeRate = Math.min(0.5, Math.max(0, fee / amount));
+    state.mainSent = (Number(state.mainSent) || 0) + amount;
+    log('Sent $' + num(amount) + ' from the bank to ' + to + (fee ? ' (fee $' + num(fee) + ')' : '') + '. Total sent: $' + num(state.mainSent) + '.', 'good');
+    noteExtra('market', 'Sent $' + num(amount) + ' to ' + to);
+    save();
+    return true;
+  }
+  async function helperSide() {
+    if (!isHelperChar() || S().helperRole !== 'helper') return false;
+    const h = G.homeTown();
+    if (!h || !G.inHomeTown()) return false;
+    const a = await deliverToMain();
+    const b = await sendToMain(h);
+    return a || b;
+  }
+
   // ---- the daily meeting: at the same hour (UTC, so both computers agree whatever their clocks say) both characters
   // walk home and wait in town for a while. Your main character posts its orders and picks up; the helper
   // character's helper script delivers into them. Buy orders also work without meeting (they wait 3 days).
@@ -5243,7 +5438,10 @@
       C.meetTick = now();
       if (isHelperChar()) {
         try {
-          if (window.TWH && typeof window.TWH.cmd === 'function') await window.TWH.cmd('deliver now'); // the helper script's own, guarded delivery
+          if (S().helperRole === 'helper') {
+            C.deliverAt = 0; // helper edition: deliver now
+            await deliverToMain();
+          } else if (window.TWH && typeof window.TWH.cmd === 'function') await window.TWH.cmd('deliver now'); // the helper script's own, guarded delivery
         } catch (e) {
           /* it delivers on its own every 10 minutes in town */
         }
@@ -9776,6 +9974,7 @@
     await maybeUpgradeBuy(); // v2.2.0
     await maybeSell(q0);
     await maybeDeposit(q0);
+    await helperSide(); // helper edition: deliveries and bank transfers to the main character
     await maybeDepositAway();
     await maybeSkills();
     await armRestructure(); // v2.1.1
@@ -10950,7 +11149,7 @@
       });
       const wl = Object.keys(helperWishes()).map((k) => '<div class="row"><span style="flex:1">' + helperWishes()[k].count + '× ' + esc(G.itemName(Number(k))) + ' <span class="muted">(have ' + G.bagCount(Number(k)) + ')</span></span><button class="x" data-a="wishdel" data-b="' + k + '">✕</button></div>');
       return '<fieldset><legend>Items from ' + esc(s.helperName) + '</legend>' +
-        '<div class="muted">Your player id: <b>' + esc(typeof Character !== 'undefined' ? Character.playerId : '') + '</b>. In ' + esc(s.helperName) + '\'s helper type <code>set ownerId ' + esc(typeof Character !== 'undefined' ? Character.playerId : '') + '</code> once.</div>' +
+        '<div class="muted">Your player id: <b>' + esc(typeof Character !== 'undefined' ? Character.playerId : '') + '</b>. In ' + esc(s.helperName) + '\'s AutoFarm: Trades tab → Main and helper → this id and your name, once.</div>' +
         '<div><b>Asking for</b></div>' + (rows.join('') || '<div class="muted">Nothing right now.</div>') +
         '<div><b>My wish list</b></div>' + (wl.join('') || '<div class="muted">Empty.</div>') +
         '<div class="row"><input type="number" data-f="wishcount" value="10" style="width:50px"><input type="text" data-f="wishname" placeholder="item name, e.g. Corn" style="flex:1"><button data-a="wishadd">Add</button></div>' +
@@ -10960,6 +11159,33 @@
         UI.num('helperDayMax', 'At most this much $ in orders a day') +
         UI.num('helperSaveMax', 'Save cash for orders (kept out of the bank; 0 = none)') +
         '<div class="muted">Orders go up when you are in your home town, paid from the cash you carry (the cheapest first); what arrives is picked up there. With "Save cash for orders" at 0, nothing is kept out of the bank: an order goes up when you happen to carry enough at a bank stop. To move an expensive piece, set it to that price for a while; player duels wait while the cash is carried. Wearables above your level are not asked for.</div></fieldset>';
+    },
+    // Helper edition: which character this is; on the helper, the deliveries and bank transfers to the main character.
+    roleHtml() {
+      const s = S();
+      const me = typeof Character !== 'undefined' ? Character : {};
+      const opt = (v, l) => '<option value="' + v + '"' + ((s.helperRole || '') === v ? ' selected' : '') + '>' + l + '</option>';
+      let h = '<fieldset><legend>Main and helper</legend>' +
+        '<div class="muted" style="color:#a33">The West allows one account per player per world (terms, art. 5.4). A second account of your own in the same world can get both banned. You use this at your own risk.</div>' +
+        '<div class="row"><label>This character is</label><select data-s="helperRole">' + opt('', 'not set up') + opt('main', 'the main character') + opt('helper', 'the helper') + '</select></div>';
+      if (s.helperRole === 'main') {
+        h += '<div class="row"><label>Helper\'s name</label><input type="text" data-s="helperName" value="' + esc(s.helperName || '') + '" style="flex:2"></div>' +
+          UI.chk('helperAsk', 'Ask the helper for items: buy orders at my home market that it fills') +
+          '<div class="muted">On the helper, pick "the helper" here and type this character\'s name <b>' + esc(strip(String(me.name || '?'))) + '</b> and player id <b>' + esc(me.playerId || '?') + '</b>. Pick the same daily meeting hour on both (below).</div>';
+      } else if (s.helperRole === 'helper') {
+        const ord = Object.values(state.mainOrders || {});
+        h += '<div class="row"><label>Main character\'s name</label><input type="text" data-s="mainName" value="' + esc(s.mainName || '') + '" style="flex:2"></div>' +
+          UI.num('mainId', 'Main character\'s player id (its Trades tab shows it)') +
+          UI.chk('deliverOrders', 'Sell into its buy orders at our home market (every 10 min in town), and farm what it orders') +
+          UI.chk('sendBank', 'Send bank money to it (bank transfer, in the home town, every 15 min)') +
+          UI.num('sendKeep', '...keep this much in the bank ($)') +
+          UI.num('sendMin', '...send only when at least this much can go ($)') +
+          '<div class="muted">' + (Number(s.mainId) > 0 ? '' : '<b>Type the main character\'s player id</b>: its orders are recognised by it. ') +
+          (state.mainOrdersAt ? 'Its open orders here: ' + (ord.length ? ord.map((o) => o.count + '× ' + esc(o.name) + ' ($' + num(o.price) + ')').join(', ') : 'none') + ' (read ' + fmtWhen(state.mainOrdersAt) + '). ' : 'Its orders are read every 10 min while this character is in the home town. ') +
+          'Delivered so far: ' + num(Number(state.mainDelivered) || 0) + ' items; sent: $' + num(Number(state.mainSent) || 0) + '.' +
+          (state.sendError ? ' Last transfer refused: ' + esc(state.sendError) + ' (next try ' + fmtWhen(state.sendNext) + ').' : '') + '</div>';
+      } else h += '<div class="muted">Pick "the main character" on the character you play, and "the helper" on the second one.</div>';
+      return h + '</fieldset>';
     },
     // v2.2.0: the Upgrades box (Items tab).
     upgradeHtml() {
@@ -11200,11 +11426,12 @@
       const hItems = html;
       html = '';
       // Trades
-      html += '<fieldset><legend>Trades with ' + esc(s.helperName || 'a helper character') + '</legend>';
-      if (!s.helperName) {
+      html += UI.roleHtml();
+      html += '<fieldset><legend>Trades with ' + esc(isHelperChar() ? mainLabel() : s.helperName || 'a helper character') + '</legend>';
+      if (!s.helperName && !isHelperChar()) {
         html += '<div class="muted">No helper character is set up (that is optional). If you play a second character in the same town, put its name under "Items from your helper" on the Items tab and tick "Ask … for items": buy orders then go up at your home market for it to fill.</div>';
       } else if (isHelperChar()) {
-        html += '<div class="muted">This is the helper character: its helper script delivers into the main character\'s buy orders (its own panel shows them).</div>' + UI.meetHtml();
+        html += '<div class="muted">This is the helper character: ' + (s.helperRole === 'helper' ? 'it delivers into ' + esc(mainLabel()) + '\'s buy orders (Main and helper, above).' : 'its helper script delivers into the main character\'s buy orders (its own panel shows them).') + '</div>' + UI.meetHtml();
       } else {
         const rows = tradeRows();
         const of = C.offers;
@@ -11223,7 +11450,8 @@
       b.innerHTML = LT === 'duels' ? hDuels : LT === 'trades' ? html + UI.tradeNote() : hLevel + hItems;
     },
     tradeNote() {
-      return '<fieldset><legend>How the swap works</legend><div class="muted">the main character posts a buy order at the home-town market for each piece (at the shop price, up to 4× when the game says "too low"; the money goes to ' + esc(S().helperName) + ', which sends it back). Only ' + esc(S().helperName) + '\'s helper fills them; the main character picks them up next time home. Items the game won\'t let on the market ("can\'t be sold") leave the list. Gear orders are paid from the cash you carry (that much is kept out of the bank) and don\'t count against "helper orders a day".</div></fieldset>';
+      const hn = esc(isHelperChar() ? 'this character' : S().helperName || 'the helper'); // helper edition: named right on both sides
+      return '<fieldset><legend>How the swap works</legend><div class="muted">The main character posts a buy order at the home-town market for each piece (at the shop price, up to 4× when the game says "too low"; the money goes to ' + hn + ', which sends it back). Only ' + hn + ' fills them (in the helper edition by itself, every 10 minutes in town); the main character picks them up next time home. Items the game won\'t let on the market ("can\'t be sold") leave the list. Gear orders are paid from the cash you carry (that much is kept out of the bank) and don\'t count against "helper orders a day".</div></fieldset>';
     },
     // v2.0.6: the one-time reskill box (Skills tab): pick the build, see every point it moves and the price, set your
     // limit, Start (a confirm box repeats all of it). While it runs: how far it got, what it spent, Stop.
@@ -12285,7 +12513,14 @@
       else if (t.type === 'checkbox') S()[k] = t.checked;
       else if (t.type === 'number') S()[k] = Number(t.value);
       else S()[k] = t.value;
-      if (k === 'helperName') S()[k] = String(t.value).trim();
+      if (k === 'helperName' || k === 'mainName') S()[k] = String(t.value).trim();
+      if (k === 'helperRole') {
+        // helper edition: the helper farms what the main orders and joins the daily meeting; the main asks for items
+        if (t.value === 'helper') Object.assign(S(), { helperAsk: true, farmMaterials: true });
+        if (t.value === 'main' && S().helperName) S().helperAsk = true;
+        log('This character is now ' + (t.value === 'helper' ? 'the helper' : t.value === 'main' ? 'the main character' : 'not set up as main or helper') + ' (Trades tab).', 'good');
+        UI.renderLevel(true);
+      }
       if (k === 'levelProfile') {
         const kind = t.value === 'auto' ? (G.level() >= 40 ? 'veteran' : 'starter') : t.value;
         applyProfile(kind, 'you picked it');
@@ -12523,7 +12758,7 @@
     stop: () => setRunning(false),
     cmd: (t) => runCommand(t), // v2.1.4: the command box
     // exposed for the test harness
-    _: { goalPoints, goalAttrs, skillHave, skillGapRows, skillsText, skillOvFrom, upgradeTargets, upgradeable, upCopies, upSpare, maybeUpgradeBuy, upgradesText, watchUpgrade, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
+    _: { deliverToMain, sendToMain, helperSide, mainOrders, syncMainStock, upgradeTargets, upgradeable, upCopies, upSpare, maybeUpgradeBuy, upgradesText, watchUpgrade, goalPoints, goalAttrs, skillHave, skillGapRows, skillsText, skillOvFrom, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
       mixCrafting, dressForQueue, tripStep, tripPlaces, awayBankStop, maybeDepositAway, levelStart, levelLine, maybeUseItems, wearQuestItems, craftBlockers, fastestAnimal, parseStep, timeRuns, stepPlan, loadBuild, planBuild, feederRecipes, planAhead, giversHere, arriveHere, atGiver, maybeDuelNpc, parseSkills, setWear, unusedClothes, materialNeeds, planMaterials, wayStop, sellCandidates, maybeSell, maybeCraft, loadCraft, craftTargets, craftFocus, trackQueue, trackBag, reportSections, reportText, newReport, acquireQuests, visitGiver, dressFor, dressDefault, dressForTask, taskStarted, helperKeepsQuests, seedStock, questReserve, localDate, renderItemsHtml: () => UI.renderItems,
         setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, adviceOptions, adviceMeasured, adviceVerdict, recipeEconomics, oppRecord, oppBounty, questRewardXp, questRecipeFor, resolveSpot, itemNeeds, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea,
         noDuels, keyJobs, hpPerPoint, unlockGoals, pointText, skillGoals, placedPoints, shiftWeights, shiftPlan, shamanFromCode, shamanTpl, shamanPayload, watchShaman, learnShaman, queueShift, maybeShift, runShift, shiftTargets, gearSellCandidates, gearForShop, gearInUse, sellOnMarket, isHelperChar,

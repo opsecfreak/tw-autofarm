@@ -1,0 +1,75 @@
+# What's new in 2.0 to 2.3.0
+
+**Skill points by goals (2.3.0)**
+- **Gear counts half.** Each skill counts as your own points plus half of what clothes, sets and buffs add (half, since
+  clothes change per job). Each new point goes to the skill furthest below its share of your build. A skill your gear
+  already lifts far over its share (Riding on a good horse) gets no points until the others catch up, and skills
+  nothing lifts get more.
+- **Every level spreads:** no skill takes more than 60 % of a batch.
+- **Attribute points** go the same way.
+- **With and without gear:** Skills tab → **Where new points go** shows your points, what gear adds, each skill's
+  share and how far below it is. The `skills` command says the same in text.
+- **Unchanged:** a few points still go first to open a job a quest is stuck on, and health stays in every build.
+
+
+**Item upgrades (2.2.0)**
+- **The game's rule:** 3 identical items of the same level combine into 1 item a level higher, up to level 5. Level 1
+  takes 3 copies, level 2 takes 9, level 3 takes 27. You do it in the game: Inventory → **Upgrade Items**, after
+  taking off the piece you wear. Items that need a level under 20 can't be upgraded (except the donkey and grey rags).
+- **What the bot does** (Items tab → **Upgrades**, on by default):
+  - **Keeps copies.** Spare-gear selling no longer sells the copies an upgrade needs, for the clothes, weapons and
+    horses you wear or a set of yours uses.
+  - **Buys missing copies.** Once an hour in your home town, it buys them at the tailor, gunsmith and general store:
+    at most $500 a piece and $1,500 a day by default.
+  - **Tells you when three are ready**, in the log and on the Items tab. The `upgrades` command lists them.
+- **The upgrade click stays yours.** The game charges dollars or nuggets depending on the item, and the bot never
+  spends nuggets. When you upgrade once by hand, the bot records what the game sends (Copy diagnostics), so a later
+  version can take that step for upgrades that cost dollars.
+
+
+Installed copies update themselves from this repo. Every switch below is in **Settings** and can be turned off.
+
+**Quests, especially when you have a lot of them**
+- **It works on quests that can be finished.** A quest that can't be finished right now counts much less, so your
+  energy goes elsewhere. That means an open step with no way to do it: an item no job drops and no shop or market
+  sells within your limit, a job you lack the labor points for, a fort battle, a place nobody knows. The Quests tab
+  says why next to each one, and the quest comes back by itself once a way opens.
+- **Same-series quests:** an item no job, recipe or market gives, needed by a quest that has an open quest of the same
+  series, is taken to come from that quest. That quest goes first.
+- **Repeatable quests are off by default** (Settings → Quests). Finished ones are still turned in.
+- **Places like "Go to Waupee's Indian village":** the bot learns a place the moment its step ticks, or you pick the
+  minimap spot once on the Status tab (**Places your quests ask for**). Then it walks there by itself, after the
+  quest work nearby, and turns in and accepts quests on arrival.
+- **Far quests:** long walks are followed to the end, a walk the game drops is retried via the job next to the
+  place, and quest fights ("Defeat X") are fought from the saloon's duel list.
+- **Crafting when quests wait:** once no quest can move, it farms the materials for the recipes that still raise
+  your profession skill, then falls back to the XP grind.
+- **Job items** ("+50 labor points towards …") are used when a quest job lacks labor points, and such quests stay
+  open while the item is in your bag.
+
+**Duels**
+- **Duels run as their own session.** The queue runs empty first, because the game won't change clothes behind a
+  queued job. Then the duel set goes on, checked piece by piece, the duels are fought, and your normal clothes go
+  back on.
+- **Duel-set safety:** quest clothes stay on, whichever item id the game reports. With no weapon in hand there is no
+  fight. Anything a quest wants worn goes back on right after.
+- **Energy share:** duels use at most a third of the day's energy (Duels tab). Quests and jobs get the rest.
+
+**Money and skills**
+- **Buying:** only quest items no job gives, at most $1,000 each and $2,500 a day by default. An item bought in
+  another town isn't bought again while it waits to be picked up.
+- **Skills:** a "jobs & quests first" build, and a one-time skill redistribution at the shaman. It is paid in dollars
+  only, within a limit you set, with a confirm box. The shaman never lowers skills the jobs you work most rely on.
+- **Level profiles:** different defaults under level 40 and from 40 on (see [Quick start](GETTING-STARTED.md#quick-start)).
+- **Command box** (Status tab): `status`, `quests`, `log 20`, `places`, `set duelrisk safe`… (`help` lists them).
+
+**Fixes**
+- A job the game drops right after it was queued is no longer counted as a run, so quests stop looking "stuck".
+- It wakes up once the energy fills the queue, not for a single job.
+- Timed steps like "(1 hour 4 minutes 45 seconds / 3 hours)" add up right.
+- The same "No job drops X" lines no longer repeat after every page reload.
+- Clothes go on before a job starts, because the game reads them at the start.
+
+---
+
+[← Documentation](README.md) · [Wiki](https://github.com/opsecfreak/tw-autofarm/wiki) · [Install](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js)

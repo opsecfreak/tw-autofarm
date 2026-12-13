@@ -1,0 +1,242 @@
+<title>AutoFarm Command Card</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rye&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+  /* Layout: one column of reference blocks, a sticky filter, two-column grids that stack on phones. */
+  :root {
+    --bg: #f3efe7;
+    --panel: #fbf9f4;
+    --ink: #2b2118;
+    --muted: #6d5f50;
+    --line: #ddd3c3;
+    --leather: #5a3a1f;
+    --brass: #a86b1d;
+    --chip: #efe4d1;
+    --ok: #2f6b3a;
+    --warn: #9a3d1c;
+    --display: "Rye", Georgia, serif;
+    --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #1c1712; --panel: #251e17; --ink: #efe6d8; --muted: #b3a38f; --line: #3d3227;
+      --leather: #e2b07a; --brass: #e0a24e; --chip: #33291f; --ok: #7cc38a; --warn: #f09a73; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #1c1712; --panel: #251e17; --ink: #efe6d8; --muted: #b3a38f; --line: #3d3227;
+    --leather: #e2b07a; --brass: #e0a24e; --chip: #33291f; --ok: #7cc38a; --warn: #f09a73; color-scheme: dark;
+  }
+  body {
+    background: var(--bg); color: var(--ink); font: 15px/1.55 var(--body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 28px 48px;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; display: grid; gap: 22px; }
+  header { display: grid; gap: 6px; }
+  h1 { font: 400 clamp(28px, 5vw, 40px)/1.1 var(--display); color: var(--leather); margin: 0; letter-spacing: 0.5px; text-wrap: balance; }
+  .sub { color: var(--muted); max-width: 68ch; margin: 0; }
+  h2 { font: 600 13px/1.3 var(--body); text-transform: uppercase; letter-spacing: 0.09em; color: var(--brass); margin: 0 0 10px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 18px 14px; min-width: 0; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 22px; }
+  .how { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .how p { margin: 4px 0 0; color: var(--muted); }
+  .how b { color: var(--ink); }
+  pre.tg {
+    margin: 10px 0 0; background: var(--chip); border-radius: 8px; padding: 10px 12px; font: 13px/1.6 var(--mono);
+    overflow-x: auto; white-space: pre;
+  }
+  pre.tg .k { color: var(--muted); }
+  .filter { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); padding: 8px 0; }
+  body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+  .filter input {
+    width: 100%; box-sizing: border-box; font: 15px var(--body); padding: 10px 12px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  }
+  .filter input:focus-visible, button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .tablebox { overflow-x: auto; }
+  th { text-align: left; font: 600 12px var(--body); color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td.cmd { white-space: nowrap; width: 1%; }
+  code, .chip {
+    font: 13px var(--mono); background: var(--chip); color: var(--ink); border-radius: 6px; padding: 2px 7px;
+  }
+  button.chip { border: 1px solid transparent; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  button.chip:hover { border-color: var(--brass); }
+  button.chip .cp { font: 600 10px var(--body); color: var(--brass); text-transform: uppercase; letter-spacing: 0.06em; }
+  button.chip.done .cp { color: var(--ok); }
+  .tag { display: inline-block; font: 600 11px var(--body); letter-spacing: 0.05em; text-transform: uppercase; padding: 2px 8px; border-radius: 99px; }
+  .tag.read { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+  .tag.tg { background: color-mix(in srgb, var(--brass) 16%, transparent); color: var(--brass); }
+  .tag.act { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+  .note { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+  ul.tips { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+  ul.tips li { max-width: 75ch; }
+  .recipes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .recipe { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+  .recipe h3 { margin: 0; font: 600 14px var(--body); }
+  .recipe .lines { display: flex; flex-wrap: wrap; gap: 6px; }
+  .setup { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 14px; }
+  .setup dt { color: var(--muted); }
+  .setup dd { margin: 0; }
+  .setup a, .how a { color: var(--leather); }
+  .hidden-row { display: none; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>AutoFarm Command Card</h1>
+    <p class="sub">Every command TW AutoFarm 2.3.0 takes. Type them in the command box. Tap a command to copy it. Rows marked <span class="tag tg">telegram edition</span> exist only in that edition.</p>
+  </header>
+
+  <section aria-labelledby="how">
+    <h2 id="how">Where to type them</h2>
+    <div class="how">
+      <div>
+        <b>The command box</b>
+        <p>AutoFarm panel → <b>Status</b> tab → <b>Commands</b>. Type one command and press Enter.</p>
+      </div>
+      <div>
+        <b>By telegram (telegram edition only)</b>
+        <p>A main character sends commands to its helpers: Trades tab → <b>Telegram commands</b>, one command per line, <b>Send</b>. Or by hand: the subject starts with <code>AF</code>, one command per line.</p>
+        <pre class="tg"><span class="k">To:</span>      HelperA
+<span class="k">Subject:</span> AF: morning
+status
+work Picking cotton 3h
+sell 10 Feather at 9</pre>
+      </div>
+    </div>
+    <p class="note"><span class="tag read">read</span> commands only look. <span class="tag act">change</span> commands change what the bot does; by telegram they only work if "Obey commands that change things" is ticked on the helper.</p>
+  </section>
+
+  <div class="filter"><input id="q" type="search" aria-label="Filter commands" placeholder="Filter: sell, duel, money, skills…" autocomplete="off"></div>
+
+  <section aria-labelledby="read">
+    <h2 id="read">Ask (read only)</h2>
+    <div class="tablebox"><table>
+      <thead><tr><th>Command</th><th>What you get back</th></tr></thead>
+      <tbody>
+        <tr data-k="status state energy hp cash queue"><td class="cmd"><button class="chip" data-c="status">status <span class="cp">copy</span></button></td><td>Level, energy, HP, cash, queue, what it's doing now, quests, any <code>work</code> or <code>sell</code> command waiting, last warnings. <span class="tag read">read</span></td></tr>
+        <tr data-k="report xp money levels quests items"><td class="cmd"><button class="chip" data-c="report">report <span class="cp">copy</span></button></td><td>The report since you left: levels, XP, money earned and banked, quests, jobs, items. <span class="tag read">read</span> <span class="tag tg">telegram edition</span></td></tr>
+        <tr data-k="quests needs blocked"><td class="cmd"><button class="chip" data-c="quests">quests <span class="cp">copy</span></button></td><td>Every open quest, what it still needs, or why it can't be finished right now. <span class="tag read">read</span></td></tr>
+        <tr data-k="log history"><td class="cmd"><button class="chip" data-c="log 10">log 10 <span class="cp">copy</span></button></td><td>The last 10 log lines (default 15, up to 80). Keep it short by telegram: answers are cut at about 2,000 characters. <span class="tag read">read</span></td></tr>
+        <tr data-k="energy duel jobs"><td class="cmd"><button class="chip" data-c="energy">energy <span class="cp">copy</span></button></td><td>Energy used today by duels and by jobs, and the duel share limit. <span class="tag read">read</span></td></tr>
+        <tr data-k="places map go to"><td class="cmd"><button class="chip" data-c="places">places <span class="cp">copy</span></button></td><td>Places quests ask for that nobody knows yet, and the minimap spot numbers to pick from. <span class="tag read">read</span></td></tr>
+        <tr data-k="skills build points gear riding goals"><td class="cmd"><button class="chip" data-c="skills">skills <span class="cp">copy</span></button></td><td>The build, the next level's points, the goals, and which skills are below or over their share, with and without gear. <span class="tag read">read</span></td></tr>
+        <tr data-k="upgrades items copies gear"><td class="cmd"><button class="chip" data-c="upgrades">upgrades <span class="cp">copy</span></button></td><td>The gear it keeps copies of for item upgrades, what's ready (3 of one level) and what's still missing. <span class="tag read">read</span></td></tr>
+        <tr data-k="help list"><td class="cmd"><button class="chip" data-c="help">help <span class="cp">copy</span></button></td><td>The full list, as the script has it. <span class="tag read">read</span></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section aria-labelledby="act">
+    <h2 id="act">Tell it what to do</h2>
+    <div class="tablebox"><table>
+      <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr data-k="start stop on off"><td class="cmd"><button class="chip" data-c="start">start <span class="cp">copy</span></button> <button class="chip" data-c="stop">stop <span class="cp">copy</span></button></td><td>Turns the bot on or off. <span class="tag act">change</span></td></tr>
+        <tr data-k="work job focus hours"><td class="cmd"><button class="chip" data-c="work Picking cotton 3h">work Picking cotton 3h <span class="cp">copy</span></button></td><td>That job first for that long (default 2 h, at most 24 h), then back to the normal plan. Part of the name is enough (<code>work picking cot</code>). <span class="tag act">change</span> <span class="tag tg">telegram edition</span></td></tr>
+        <tr data-k="work stop end"><td class="cmd"><button class="chip" data-c="work stop">work stop <span class="cp">copy</span></button></td><td>Ends a <code>work</code> command now. <span class="tag act">change</span> <span class="tag tg">telegram edition</span></td></tr>
+        <tr data-k="sell market list money items"><td class="cmd"><button class="chip" data-c="sell 10 Feather at 9">sell 10 Feather at 9 <span class="cp">copy</span></button></td><td>Lists 10 Feathers at $9 each at the home-town market for 2 days, now or next time it's there. Without a price: 90 % of the store's price. Without a count: all it can spare. Its own quests keep what they need. Listed for everyone, not town only. <span class="tag act">change</span> <span class="tag tg">telegram edition</span></td></tr>
+        <tr data-k="set setting change"><td class="cmd"><button class="chip" data-c="set farmmode xp">set farmmode xp <span class="cp">copy</span></button></td><td>Changes one setting (names below). Money limits can only go down this way. <span class="tag act">change</span></td></tr>
+        <tr data-k="skip unskip quest leave out"><td class="cmd"><button class="chip" data-c="skip Grandma">skip Grandma <span class="cp">copy</span></button> <button class="chip" data-c="unskip Grandma">unskip Grandma <span class="cp">copy</span></button></td><td>Leaves out the quests with those words in the title, or takes them back. <span class="tag act">change</span></td></tr>
+        <tr data-k="place map spot location"><td class="cmd"><button class="chip" data-c="place Ghost town = 22">place Ghost town = 22 <span class="cp">copy</span></button></td><td>Tells it which minimap spot a quest place is (see <code>places</code>). <code>place Ghost town forget</code> undoes it. <span class="tag act">change</span></td></tr>
+        <tr data-k="reskill shaman skills dollars"><td class="cmd"><button class="chip" data-c="reskill">reskill <span class="cp">copy</span></button></td><td>Shows what the one-time skill redistribution would move, and the price. <code>reskill 5000</code> starts it with that dollar limit (only with your own number). <code>reskill stop</code> stops it. Dollars only, never nuggets. <span class="tag act">change</span></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section aria-labelledby="set">
+    <h2 id="set">Names for <code>set</code></h2>
+    <div class="tablebox"><table>
+      <thead><tr><th>Name</th><th>Values</th><th>Example</th></tr></thead>
+      <tbody>
+        <tr data-k="farmmode quests xp money"><td><code>farmmode</code></td><td>quests · xp · money</td><td><button class="chip" data-c="set farmmode money">set farmmode money <span class="cp">copy</span></button></td></tr>
+        <tr data-k="duelrisk duel risk"><td><code>duelrisk</code></td><td>off · safe · balanced · bold · hunt</td><td><button class="chip" data-c="set duelrisk safe">set duelrisk safe <span class="cp">copy</span></button></td></tr>
+        <tr data-k="duels duel on off"><td><code>duels</code></td><td>on · off</td><td><button class="chip" data-c="set duels off">set duels off <span class="cp">copy</span></button></td></tr>
+        <tr data-k="duelenergy duel energy percent"><td><code>duelenergy</code></td><td>0–100 (% of the day's energy duels may use; 0 = no limit)</td><td><button class="chip" data-c="set duelenergy 25">set duelenergy 25 <span class="cp">copy</span></button></td></tr>
+        <tr data-k="build skills points"><td><code>build</code></td><td>balanced · jobs · duel · xp · build (where new skill points go)</td><td><button class="chip" data-c="set build jobs">set build jobs <span class="cp">copy</span></button></td></tr>
+        <tr data-k="repeatable quests"><td><code>repeatable</code></td><td>on · off (work on and pick up repeatable quests)</td><td><button class="chip" data-c="set repeatable off">set repeatable off <span class="cp">copy</span></button></td></tr>
+        <tr data-k="crafting craft"><td><code>crafting</code></td><td>on · off</td><td><button class="chip" data-c="set crafting on">set crafting on <span class="cp">copy</span></button></td></tr>
+        <tr data-k="craftwhenidle craft idle"><td><code>craftwhenidle</code></td><td>on · off (crafting materials first when every quest waits)</td><td><button class="chip" data-c="set craftwhenidle on">set craftwhenidle on <span class="cp">copy</span></button></td></tr>
+        <tr data-k="buying buy quest items"><td><code>buying</code></td><td>on · off (buy quest items no job gives)</td><td><button class="chip" data-c="set buying off">set buying off <span class="cp">copy</span></button></td></tr>
+        <tr data-k="buymax money limit piece"><td><code>buymax</code></td><td>$ per piece (only lower)</td><td><button class="chip" data-c="set buymax 500">set buymax 500 <span class="cp">copy</span></button></td></tr>
+        <tr data-k="daymax money limit day"><td><code>daymax</code></td><td>$ a day (only lower)</td><td><button class="chip" data-c="set daymax 1500">set daymax 1500 <span class="cp">copy</span></button></td></tr>
+        <tr data-k="wakeenergy sleep energy wake"><td><code>wakeenergy</code></td><td>0–150 (wake up for quests once energy is back to this)</td><td><button class="chip" data-c="set wakeenergy 40">set wakeenergy 40 <span class="cp">copy</span></button></td></tr>
+        <tr data-k="jobitems labor items boost"><td><code>jobitems</code></td><td>on · off (use "+labor points" job items)</td><td><button class="chip" data-c="set jobitems on">set jobitems on <span class="cp">copy</span></button></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section aria-labelledby="rec">
+    <h2 id="rec">Good combinations</h2>
+    <div class="recipes">
+      <div class="recipe" data-k="quick look status quests"><h3>Quick look</h3><div class="lines"><button class="chip" data-c="status">status <span class="cp">copy</span></button><button class="chip" data-c="quests">quests <span class="cp">copy</span></button></div></div>
+      <div class="recipe" data-k="money farm"><h3>Money day</h3><div class="lines"><button class="chip" data-c="set farmmode money">set farmmode money <span class="cp">copy</span></button></div></div>
+      <div class="recipe" data-k="back to quests normal"><h3>Back to quests</h3><div class="lines"><button class="chip" data-c="set farmmode quests">set farmmode quests <span class="cp">copy</span></button></div></div>
+      <div class="recipe" data-k="safe duels quiet"><h3>Play it safe</h3><div class="lines"><button class="chip" data-c="set duelrisk safe&#10;set duelenergy 20">duelrisk safe + duelenergy 20 <span class="cp">copy</span></button></div></div>
+      <div class="recipe" data-k="why stuck problem warnings"><h3>Why is it stuck?</h3><div class="lines"><button class="chip" data-c="status&#10;quests&#10;log 10">status + quests + log 10 <span class="cp">copy</span></button></div></div>
+      <div class="recipe" data-k="skills upgrades gear check"><h3>Gear and skills check</h3><div class="lines"><button class="chip" data-c="skills&#10;upgrades">skills + upgrades <span class="cp">copy</span></button></div></div>
+    </div>
+    <p class="note">The command box takes one command at a time. In the telegram edition, several lines in one telegram run in order.</p>
+  </section>
+
+  <div class="grid2">
+    <section aria-labelledby="tips">
+      <h2 id="tips">Good to know</h2>
+      <ul class="tips">
+        <li>Telegram edition: a helper only runs telegrams whose subject starts with <code>AF</code> and that its main character wrote. Answers are cut at about 2,000 characters, so ask for <code>log 10</code>, not <code>log 80</code>.</li>
+        <li>Item upgrades are your click (Inventory → Upgrade Items): the game can charge nuggets.</li>
+        <li><code>set</code> can only lower money limits. Raise them in Settings → Money on the character itself.</li>
+        <li>Dry run (Settings) sends and runs nothing.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="ed">
+      <h2 id="ed">Which edition</h2>
+      <dl class="setup">
+        <dt>One character</dt><dd>The normal edition: <a href="https://github.com/opsecfreak/tw-autofarm">main</a></dd>
+        <dt>Main + helper</dt><dd>The <a href="https://github.com/opsecfreak/tw-autofarm/tree/helper">helper edition</a></dd>
+        <dt>Commands by telegram</dt><dd>The <a href="https://github.com/opsecfreak/tw-autofarm/tree/telegram">telegram edition</a></dd>
+        <dt>Not sure</dt><dd><a href="https://github.com/opsecfreak/tw-autofarm/wiki/Which-Script-Do-I-Need">Which script do I need?</a></dd>
+      </dl>
+      <p class="note">The game's terms allow one account per player per world. The helper and telegram editions say more.</p>
+    </section>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var q = document.getElementById('q');
+    q.addEventListener('input', function () {
+      var t = q.value.trim().toLowerCase();
+      document.querySelectorAll('[data-k]').forEach(function (el) {
+        var hay = (el.getAttribute('data-k') + ' ' + el.textContent).toLowerCase();
+        el.classList.toggle('hidden-row', !!t && hay.indexOf(t) < 0);
+      });
+    });
+    document.querySelectorAll('button.chip').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var text = b.getAttribute('data-c');
+        var mark = function (ok) {
+          var cp = b.querySelector('.cp');
+          if (!cp) return;
+          var was = cp.textContent;
+          b.classList.toggle('done', ok);
+          cp.textContent = ok ? 'copied' : 'select';
+          setTimeout(function () { cp.textContent = was; b.classList.remove('done'); }, 1400);
+        };
+        try {
+          navigator.clipboard.writeText(text).then(function () { mark(true); }, function () { selectText(b); mark(false); });
+        } catch (e) { selectText(b); mark(false); }
+      });
+    });
+    function selectText(el) {
+      try { var r = document.createRange(); r.selectNodeContents(el); var s = getSelection(); s.removeAllRanges(); s.addRange(r); } catch (e) {}
+    }
+  })();
+</script>

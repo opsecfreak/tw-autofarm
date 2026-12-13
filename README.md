@@ -38,11 +38,23 @@ telegram edition on their own branches: see **[Which script do I need?](../../wi
 8. [Optional: a helper character](#8-optional-a-helper-character)
 9. [For developers](#9-for-developers)
 
-**New in 2.0 to 2.2.0:** see [What's new](#whats-new-in-20-to-220).
+**New in 2.0 to 2.3.0:** see [What's new](#whats-new-in-20-to-230).
 
 ---
 
-## What's new in 2.0 to 2.2.0
+## What's new in 2.0 to 2.3.0
+
+**Skill points by goals (2.3.0)**
+- **Gear counts half.** Each skill counts as your own points plus half of what clothes, sets and buffs add (half, since
+  clothes change per job). Each new point goes to the skill furthest below its share of your build. A skill your gear
+  already lifts far over its share (Riding on a good horse) gets no points until the others catch up, and skills
+  nothing lifts get more.
+- **Every level spreads:** no skill takes more than 60 % of a batch.
+- **Attribute points** go the same way.
+- **With and without gear:** Skills tab → **Where new points go** shows your points, what gear adds, each skill's
+  share and how far below it is. The `skills` command says the same in text.
+- **Unchanged:** a few points still go first to open a job a quest is stuck on, and health stays in every build.
+
 
 **Item upgrades (2.2.0)**
 - **The game's rule:** 3 identical items of the same level combine into 1 item a level higher, up to level 5. Level 1
@@ -413,8 +425,12 @@ The win chance learns from your own results, so it gets more accurate the more y
 
 - **Spend new skill points by myself**: each level gives 1 attribute point and 3 skill points.
 - **New points go to:**
+  - **balanced** (the default): duel skills, the skills of your best XP jobs, and health;
+  - **jobs & quests first**: job, quest and crafting skills, health, riding; duels after;
   - **auto**: duel skills while duels are on, otherwise skills that open jobs with more XP;
   - **duel**, **XP jobs** or **construction**: pick one yourself.
+- **Where new points go** (balanced and jobs builds, 2.3.0): each skill with your points, what gear adds, its share,
+  and how far below it is. Points go to what's furthest below. Gear counts half, so a skill your gear lifts gets fewer.
 - **Attributes and skills**: your current numbers, with your duel skills marked.
 - **Shaman: move points already spent**: the in-game shaman lets you take back skill points for dollars. The tab
   works out how many points you put into a skill yourself, and where they would go in your build.
@@ -466,7 +482,7 @@ Quests are turned in automatically once they're finished, and new saloon quests 
 - **Items it uses:** XP and money items at once, energy items when out of energy, health items when hurt.
 - **Clothes:** the best set per job, using the game's own item calculator.
 - **Upgrades:** keeps the copies an upgrade needs, buys missing ones at the home-town shops within your limits,
-  and says when 3 are ready (see [What's new](#whats-new-in-20-to-220)).
+  and says when 3 are ready (see [What's new](#whats-new-in-20-to-230)).
 
 ### Trades
 

@@ -5146,7 +5146,7 @@ test('v2.1.4 commands (the command box): help, status, set (money only down), sk
   await T._.loadMap();
   await T._.loadQuests(true);
   assert.match(await T.cmd('help'), /reskill <dollars>/);
-  assert.match(await T.cmd('status'), /TW AutoFarm 2\.1\.\d+.*level 17/);
+  assert.match(await T.cmd('status'), /TW AutoFarm \d+\.\d+\.\d+.*level 17/);
   assert.match(await T.cmd('set duelrisk safe'), /Set duelrisk = safe/);
   assert.equal(T.state.settings.duelRisk, 'safe');
   assert.match(await T.cmd('set duelrisk crazy'), /can be: off, safe, balanced, bold, hunt/);
@@ -5356,7 +5356,7 @@ test('telegram edition: a helper runs only the main\'s new commands, answers in 
   await T._.tgTick(true);
   assert.equal(g.tg.replies.length, 1, 'only the main\'s AF telegram is answered');
   assert.equal(g.tg.replies[0].message_id, 4);
-  assert.match(g.tg.replies[0].text, /^HelperChar \(2\.1\.5\.2 telegram\):/);
+  assert.match(g.tg.replies[0].text, /^HelperChar \([\d.]+ telegram\):/);
   assert.match(g.tg.replies[0].text, /> status\nTW AutoFarm/);
   assert.match(g.tg.replies[0].text, /> set farmmode xp\nNot done: this character takes only status/);
   assert.equal(T.state.settings.farmMode, 'quests');
@@ -5421,4 +5421,95 @@ test('telegram edition: "work" puts a job first for a while; "sell" lists at the
   assert.equal(g.tg.sent.length, 1);
   assert.deepEqual([g.tg.sent[0].to, g.tg.sent[0].subject], ['MainChar', 'AF report: HelperChar']);
   assert.equal(await T._.tgDailyReport(false), false, 'not twice the same day');
+});
+
+// ---------------------------------------------------------------- v2.2.0: item upgrades
+const upGame = (extra) => (g) => {
+  g.bagList = true;
+  g.Character.level = 40;
+  g.Character.money = 2000;
+  g.Character.position = { x: HOME.x, y: HOME.y };
+  g.itemDefs[510000] = { item_id: 510000, name: 'Precise shotgun', type: 'right_arm', level: 25, price: 300, sell_price: 100, upgradeable: true };
+  g.itemDefs[511000] = { item_id: 511000, name: 'Black hat', type: 'head', level: 12, price: 400, sell_price: 120 };
+  g.itemDefs[512000] = { item_id: 512000, name: 'Gold watch', type: 'neck', level: 30, price: 5000, sell_price: 1000, upgradeable: false };
+  g.worn.right_arm = 510000;
+  g.worn.head = 511000;
+  g.worn.neck = 512000;
+  if (extra) extra(g);
+};
+
+test('v2.2.0 upgrades: copies an upgrade needs are kept; pieces under level 20 or marked not upgradeable are still sold', async () => {
+  const a = boot(upGame((g) => {
+    g.bag[510000] = 2; // + the worn one = 3: exactly an upgrade
+    g.bag[511000] = 1; // an extra Black hat (level 12: can't be upgraded)
+    g.bag[512000] = 1; // an extra Gold watch (not upgradeable)
+  }));
+  const names = a.T._.gearSellCandidates(true).map((x) => x.name).sort();
+  assert.deepEqual(names, ['Black hat', 'Gold watch'], 'the shotguns stay for the upgrade');
+  const t = a.T._.upgradeTargets(true);
+  assert.deepEqual(t.map((x) => x.name), ['Precise shotgun']);
+  assert.equal(t[0].ready, 0);
+  assert.equal(t[0].missing, 0);
+  // 5 copies: 2 more than an upgrade to level 1 needs, those can go
+  const b = boot(upGame((g) => (g.bag[510000] = 4)));
+  const sh = b.T._.gearSellCandidates(true).find((x) => x.name === 'Precise shotgun');
+  assert.equal(sh && sh.count, 2);
+  // up to level 2: 9 copies needed, so all 5 stay
+  const c = boot(upGame((g) => (g.bag[510000] = 4)));
+  c.T.state.settings.upgradeTarget = 2;
+  assert.ok(!c.T._.gearSellCandidates(true).some((x) => x.name === 'Precise shotgun'));
+  // a level-1 shotgun counts as three
+  const d = boot(upGame((g) => {
+    g.itemDefs[510001] = Object.assign({}, g.itemDefs[510000], { item_id: 510001 });
+    g.bag[510001] = 1;
+  }));
+  d.T.state.settings.upgradeTarget = 2;
+  const dt = d.T._.upgradeTargets(true)[0];
+  assert.equal(dt.equiv, 4, 'worn level 0 + a level 1 (3)');
+  assert.equal(dt.missing, 5);
+});
+
+test('v2.2.0 upgrades: missing copies are bought at the home-town shops within the limits, then it says the upgrade is ready', async () => {
+  const { g, T } = boot(upGame((g) => (g.shops = { gunsmith: { trader_inv: [{ item_id: 510000 }], charge: 1 } })));
+  await T._.loadJobs(true);
+  await T._.maybeUpgradeBuy();
+  const buys = g.calls.filter((c) => c[2] === 'buy');
+  assert.deepEqual(buys.map((c) => [c[1], c[3].item_id]), [['building_gunsmith', 510000], ['building_gunsmith', 510000]], 'two copies: with the worn one that makes three');
+  assert.equal(g.bag[510000], 2);
+  assert.equal(g.Character.money, 1400);
+  assert.match(logText(T), /Bought Precise shotgun at the gunsmith for \$300 \(for an upgrade: 2 of 3\)/);
+  assert.match(logText(T), /Ready to upgrade: 3× Precise shotgun → level 1\. Inventory → "Upgrade Items" \(take off the one you wear first\)/);
+  assert.match(T._.upgradesText(), /READY Precise shotgun: 3×/);
+  // over the per-piece limit: nothing bought, and it says why
+  const b = boot(upGame((g) => (g.shops = { gunsmith: { trader_inv: [{ item_id: 510000 }], charge: 1 } })));
+  b.T.state.settings.upgradeBuyMax = 200;
+  await b.T._.maybeUpgradeBuy();
+  assert.equal(b.g.calls.filter((c) => c[2] === 'buy').length, 0);
+  assert.match(logText(b.T), /costs \$300 at the gunsmith, over the upgrade limit of \$200 a piece/);
+  // the daily limit: one copy today
+  const c = boot(upGame((g) => (g.shops = { gunsmith: { trader_inv: [{ item_id: 510000 }], charge: 1 } })));
+  c.T.state.settings.upgradeDayMax = 400;
+  await c.T._.maybeUpgradeBuy();
+  assert.equal(c.g.calls.filter((x) => x[2] === 'buy').length, 1);
+  // not in the home town: nothing
+  const d = boot(upGame((g) => {
+    g.shops = { gunsmith: { trader_inv: [{ item_id: 510000 }], charge: 1 } };
+    g.Character.position = { x: 5, y: 5 };
+  }));
+  await d.T._.maybeUpgradeBuy();
+  assert.equal(d.g.calls.filter((x) => x[2] === 'buy').length, 0);
+});
+
+test('v2.2.0 upgrades: your own upgrade in the game window is recorded for diagnostics; the bot never sends one', async () => {
+  const { g, T } = boot(upGame((g) => (g.bag[510000] = 2)));
+  await T._.maybeUpgradeBuy();
+  assert.equal(g.calls.filter((c) => c[1] === 'item_upgrade').length, 0, 'the bot itself never upgrades');
+  T._.watchUpgrade();
+  await new Promise((r) => g.Ajax.remoteCall('item_upgrade', 'upgrade', { item_id: 510000, upgrade_amount: 1 }, r));
+  await new Promise((r) => setTimeout(r, 1700));
+  const up = T.state.upgLearn && T.state.upgLearn.upgrades && T.state.upgLearn.upgrades[0];
+  assert.ok(up, 'recorded');
+  assert.equal(up.params.item_id, 510000);
+  assert.equal(up.cash0, 2000);
+  assert.match(logText(T), /Saw your item upgrade \(item 510000\)/);
 });

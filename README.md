@@ -25,6 +25,9 @@ It does quest work, levelling, money farming, banking, sleeping, clothes and due
 [Safety and open source](../../wiki/Safety-and-Open-Source) ·
 [FAQ](../../wiki/Troubleshooting-and-FAQ)
 
+**One character?** This is the edition for you. **A main character with helpers?** There's a helper edition and a
+telegram edition on their own branches: see **[Which script do I need?](../../wiki/Which-Script-Do-I-Need)**
+
 ![The AutoFarm button and panel in the game page](docs/img/overview.png)
 
 > **Read this first.** The game's rules may not allow automation, so you use this at your own risk. Your account is
@@ -48,11 +51,26 @@ It does quest work, levelling, money farming, banking, sleeping, clothes and due
 8. [Optional: a helper character](#8-optional-a-helper-character)
 9. [For developers](#9-for-developers)
 
-**New in 2.0 to 2.1.5:** see [What's new](#whats-new-in-20-to-215).
+**New in 2.0 to 2.2.0:** see [What's new](#whats-new-in-20-to-220).
 
 ---
 
-## What's new in 2.0 to 2.1.5
+## What's new in 2.0 to 2.2.0
+
+**Item upgrades (2.2.0)**
+- **The game's rule:** 3 identical items of the same level combine into 1 item a level higher, up to level 5. Level 1
+  takes 3 copies, level 2 takes 9, level 3 takes 27. You do it in the game: Inventory → **Upgrade Items**, after
+  taking off the piece you wear. Items that need a level under 20 can't be upgraded (except the donkey and grey rags).
+- **What the bot does** (Items tab → **Upgrades**, on by default):
+  - **Keeps copies.** Spare-gear selling no longer sells the copies an upgrade needs, for the clothes, weapons and
+    horses you wear or a set of yours uses.
+  - **Buys missing copies.** Once an hour in your home town, it buys them at the tailor, gunsmith and general store:
+    at most $500 a piece and $1,500 a day by default.
+  - **Tells you when three are ready**, in the log and on the Items tab. The `upgrades` command lists them.
+- **The upgrade click stays yours.** The game charges dollars or nuggets depending on the item, and the bot never
+  spends nuggets. When you upgrade once by hand, the bot records what the game sends (Copy diagnostics), so a later
+  version can take that step for upgrades that cost dollars.
+
 
 Installed copies update themselves from this repo. Every switch below is in **Settings** and can be turned off.
 
@@ -460,6 +478,8 @@ Quests are turned in automatically once they're finished, and new saloon quests 
 - **Market:** buys quest items within your limits, at your home town only.
 - **Items it uses:** XP and money items at once, energy items when out of energy, health items when hurt.
 - **Clothes:** the best set per job, using the game's own item calculator.
+- **Upgrades:** keeps the copies an upgrade needs, buys missing ones at the home-town shops within your limits,
+  and says when 3 are ready (see [What's new](#whats-new-in-20-to-220)).
 
 ### Trades
 

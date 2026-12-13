@@ -63,6 +63,7 @@ Then, on the Trades tab → **Telegram commands**:
 | `log 20` | The last 20 log lines |
 | `energy` | Energy used today by duels and by jobs |
 | `places` | The places quests ask for |
+| `upgrades` | The gear it keeps copies of for item upgrades, what's ready (3 of a level) and what's missing |
 | `help` | The full list |
 
 **Only with "Obey commands that change things"** on the helper:

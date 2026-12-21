@@ -27,6 +27,10 @@ The normal edition, for one character, version 2.3.0.
 
 ## More
 
+- **[Market Helper (add-on)](MARKET-HELPER.md):** a separate script with three jobs:
+  - selling what you don't need in one go, with filters, prices, market or shop;
+  - auctions with last-second bids up to your cap;
+  - buy-now, prices, and your outbid telegrams. All add-ons are in [addons/](../addons/README.md).
 - **[A helper character](HELPER-CHARACTER.md):** asking a second character in your town for items.
 - **[For developers](DEVELOPERS.md):** the tests, the preview page, the license.
 - **[Report viewer](report.html):** turns a copied report or log into charts and tables. Download it and open it in your

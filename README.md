@@ -8,7 +8,8 @@ crafting and item upgrades. Leave it running and come back to level-ups.
 [Latest release](https://github.com/opsecfreak/tw-autofarm/releases/latest) ·
 [Documentation](docs/README.md) ·
 [Command card](docs/COMMANDS.md) ·
-[Wiki](https://github.com/opsecfreak/tw-autofarm/wiki)
+[Wiki](https://github.com/opsecfreak/tw-autofarm/wiki) ·
+[Add-ons](addons/README.md)
 
 ![The AutoFarm button and panel in the game page](docs/img/overview.png)
 
@@ -52,10 +53,23 @@ Pictures for every step: [docs/INSTALL.md](docs/INSTALL.md). Updates come by the
 | [Safety](docs/SAFETY.md) | What it never does |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | No button, two tabs, not banking and more |
 | [A helper character](docs/HELPER-CHARACTER.md) | Asking a second character in your town for items |
+| [Market Helper (add-on)](docs/MARKET-HELPER.md) | Selling what you don't need, auctions with last-second bids, buy-now, prices |
 | [For developers](docs/DEVELOPERS.md) | Tests, the preview page, the license |
 
 The [wiki](https://github.com/opsecfreak/tw-autofarm/wiki) has all of this and more: best settings, tweaking, the log
 and report, privacy.
+
+## Add-on scripts
+
+Separate scripts with their own button. They run next to AutoFarm or on their own, and never replace it. All of them
+are listed in [addons/](addons/README.md).
+
+| Add-on | What it does | Install |
+|---|---|---|
+| **[TW Market Helper](docs/MARKET-HELPER.md)** | Sorts your bag into what you still need and what can go, and sells what you tick in one go: on your home-town market (everyone or town members, 1 to 7 days) or to the shop. Watches your auctions and bids again in the last seconds, never above your cap. Buys under your buy-now limits. Remembers prices and reads the game's outbid telegrams. | [Install](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/addons/tw-market-helper.user.js) |
+| **[TW Item Manager](https://github.com/opsecfreak/tw-autofarm/blob/item-manager/ITEM-MANAGER.md)** | Spare items to your town's market by itself, and your best gear on | [Install](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/item-manager/tw-item-manager.user.js) |
+
+![The Market Helper's Sell tab, with filters](docs/img/market/sell-filters.png)
 
 ## One character, or more?
 

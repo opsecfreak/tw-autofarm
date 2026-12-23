@@ -62,7 +62,9 @@ from the [release](https://github.com/opsecfreak/tw-autofarm/releases/latest)) a
 ## Good to know
 
 - `set` can only lower money limits. Raise them in Settings → Money.
-- Item upgrades are your click (Inventory → **Upgrade Items**): the game can charge nuggets for them.
+- Item upgrades: since 2.4.0 the bot does them itself, for dollars only. It needs 3 copies in the bag, the price
+  within Items → Upgrades, and twice the price in cash. If nuggets ever go down, it stops for good. The rest are your
+  click (Inventory → **Upgrade Items**).
 - Dry run (Settings → Long runs and safety) plans and logs, but queues nothing.
 
 ## In the telegram edition
@@ -74,7 +76,7 @@ characters (one account per player per world is the game's rule: read its warnin
 |---|---|
 | `report` | The report since you left: levels, XP, money, quests, items |
 | `work Picking cotton 3h` | That job first for that long (default 2 h), then back to the plan. `work stop` ends it |
-| `sell 10 Feather at 9` | Lists 10 at $9 each at the home-town market for 2 days |
+| `sell 10 Feather at 9` | Lists 10 at the home-town market: an auction from the shop value + $10, with $9 each as the buy-now price, for 5 days |
 
 A main character can also send any of these commands to its helpers by in-game telegram. The subject starts with
 `AF`, with one command per line. See

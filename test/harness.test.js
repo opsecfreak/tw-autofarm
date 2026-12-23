@@ -4254,6 +4254,126 @@ test('v2.0.4 the helper character stays on quests when its helper says so; a tri
 });
 
 // ---------------------------------------------------------------- run
+
+// ---------------------------------------------------------------- v2.4.0: upgrades by itself, market copies, selling
+const up4 = (extra) => boot(upGame((g) => {
+  g.itemDefs[411000] = { item_id: 411000, name: 'Brown belt', type: 'belt', level: 22, price: 290, sell_price: 90 };
+  g.bag[510000] = 3; // three in the bag (+ the worn one)
+  g.Character.nuggets = 5;
+  g.ups = [];
+  const orig = g.Ajax.remoteCall;
+  g.Ajax.remoteCall = function (win, action, params, cb) {
+    if (win === 'item_upgrade' && action === 'upgrade') {
+      g.ups.push(params);
+      g.Character.money -= 600;
+      return cb({ error: false, result: [] });
+    }
+    return orig.apply(this, arguments);
+  };
+  if (extra) extra(g);
+}));
+const learnedUp = () => ({ upgrades: [{ at: Date.now(), params: { item_id: 411000, upgrade_amount: 1 }, cash0: 984, cash1: 404, nug0: 5, nug1: 5 }] });
+
+test('v2.4.0 upgrades: the bot upgrades by itself for dollars (price learned from your upgrade); it stops for good if nuggets drop', async () => {
+  const a = up4();
+  await a.T._.maybeUpgradeAuto();
+  assert.equal(a.g.ups.length, 0, 'no upgrade of yours seen yet');
+  assert.match(logText(a.T), /once it has seen one upgrade of yours/);
+  const b = up4();
+  b.T.state.upgLearn = learnedUp();
+  assert.equal(b.T._.upCostRatio(), 2, '$580 for a $290 belt to level 1');
+  await b.T._.maybeUpgradeAuto();
+  assert.deepEqual(b.g.ups, [{ item_id: 510000, upgrade_amount: 1 }]);
+  assert.match(logText(b.T), /Upgraded Precise shotgun to level 1 \(about \$600 from your cash/);
+  await b.T._.maybeUpgradeAuto();
+  assert.equal(b.g.ups.length, 1, 'one at a time, the nuggets checked first');
+  b.g.Character.nuggets = 4; // a minute later the nuggets dropped
+  b.T.state.upgPending.at -= 61000;
+  b.T._.upNuggetCheck();
+  assert.ok(b.T.state.upgAutoOff);
+  assert.equal(b.T.state.settings.upgradeAuto, false);
+  assert.match(logText(b.T), /Automatic upgrades STOPPED for good: nuggets went from 5 to 4/);
+  const c = up4((g) => (g.Character.money = 1000));
+  c.T.state.upgLearn = learnedUp();
+  await c.T._.maybeUpgradeAuto();
+  assert.equal(c.g.ups.length, 0);
+  assert.match(logText(c.T), /waits for cash: about \$600, and it upgrades only with \$1,250 on hand/);
+  const d = up4();
+  d.T.state.upgLearn = learnedUp();
+  d.T.state.settings.upgradeCostMax = 500;
+  await d.T._.maybeUpgradeAuto();
+  assert.equal(d.g.ups.length, 0);
+  assert.match(logText(d.T), /costs about \$600, over the limit of \$500/);
+  const e = up4((g) => (g.bag[510000] = 2)); // 2 in the bag + the worn one
+  e.T.state.upgLearn = learnedUp();
+  await e.T._.maybeUpgradeAuto();
+  assert.equal(e.g.ups.length, 0);
+  assert.match(logText(e.T), /one of the 3 is worn/);
+  assert.match(b.T._.upAutoText(), /stopped/);
+});
+
+test('v2.4.0 upgrades: copies the shops don\'t sell are bought on the market up to $1,000 a piece, else ordered', async () => {
+  const a = boot(upGame((g) => (g.market = [{ market_offer_id: 41, item_id: 510000, item_count: 1, max_price: 800, auction_ends_in: 999, market_town_x: HOME.x, market_town_y: HOME.y }])));
+  a.T.state.settings.marketDayMax = 5000;
+  await a.T._.maybeUpgradeBuy();
+  assert.ok(a.g.calls.some((c) => c[2] === 'bid' && c[3].market_offer_id === 41), 'bought the $800 shotgun');
+  assert.match(logText(a.T), /for "an upgrade of Precise shotgun"/);
+  const b = boot(upGame((g) => (g.market = [{ market_offer_id: 42, item_id: 510000, item_count: 1, max_price: 1500, auction_ends_in: 999, market_town_x: HOME.x, market_town_y: HOME.y }])));
+  b.T.state.settings.marketDayMax = 5000;
+  await b.T._.maybeUpgradeBuy();
+  assert.ok(!b.g.calls.some((c) => c[2] === 'bid'), 'not the $1,500 one');
+  const order = b.g.calls.find((c) => c[2] === 'putup' && c[3].direction === 'BUY');
+  assert.ok(order && order[3].item_id === 510000 && order[3].itemcount === 2, 'a buy order for the 2 missing: ' + JSON.stringify(order && order[3]));
+});
+
+test('v2.4.0 selling: other professions\' and known recipes, spare set pieces that can\'t be upgraded; listings are 5-day auctions from the shop value + $10', async () => {
+  const { g, T } = boot(upGame((g) => {
+    g.Character.professionId = 1;
+    g.itemDefs[20000000] = { item_id: 20000000, name: 'Recipe: Berry pie', type: 'recipe', profession_id: 1, craftitem: 2120000, price: 100, sell_price: 30 };
+    g.itemDefs[20001000] = { item_id: 20001000, name: 'Recipe: Corn bread', type: 'recipe', profession_id: 1, craftitem: 2121000, price: 100, sell_price: 30 };
+    g.itemDefs[30005000] = { item_id: 30005000, name: 'Instructions: Forge a horseshoe', type: 'recipe', profession_id: 3, price: 400, sell_price: 150 };
+    g.itemDefs[520000] = { item_id: 520000, name: "Charles' hat", type: 'head', level: 15, price: 600, sell_price: 200, set: 'set_charles' };
+    g.itemDefs[521000] = { item_id: 521000, name: "Charles' boots", type: 'foot', level: 30, price: 900, sell_price: 300, set: 'set_charles', upgradeable: true };
+    g.bag[20000000] = 1;
+    g.bag[20001000] = 1;
+    g.bag[30005000] = 2;
+    g.bag[520000] = 2;
+    g.bag[521000] = 2;
+  }));
+  T.caches.craft = { at: Date.now(), prof: 1, recipes: [{ id: 20000000, learned: true, resources: [] }, { id: 20001000, learned: false, resources: [] }] };
+  const rec = T._.recipeSellCandidates();
+  assert.deepEqual(rec.map((x) => [x.name, x.count, x.why]).sort(), [['Instructions: Forge a horseshoe', 2, 'a recipe for another profession'], ['Recipe: Berry pie', 1, 'a recipe you already know']]);
+  const gear = T._.gearSellCandidates(true);
+  const hat = gear.find((x) => x.name === "Charles' hat");
+  assert.ok(hat && hat.count === 1 && /set piece/.test(hat.why), 'one of the two hats (it can\'t be upgraded): ' + JSON.stringify(gear));
+  assert.ok(!gear.some((x) => x.name === "Charles' boots"), 'upgradeable set pieces stay');
+  for (const k of Object.keys(T.state.spareSeen)) T.state.spareSeen[k] = Date.now() - 2 * 86400000;
+  T.state.settings.marketSell = false;
+  await T._.maybeMarket([]);
+  const put = g.calls.filter((c) => c[2] === 'putup' && c[3].direction === 'SELL');
+  const r = put.find((c) => c[3].item_id === 30005000);
+  assert.ok(r, 'the horseshoe recipes listed: ' + JSON.stringify(put.map((c) => c[3])));
+  assert.equal(r[3].auctionlength, 5);
+  assert.equal(r[3].auctionprice, 2 * 150 + 10, 'the shop value + $10');
+  assert.equal(r[3].sellrights, 2, 'for everyone');
+  assert.ok(r[3].maxprice > r[3].auctionprice);
+});
+
+test('v2.4.0 a quest step "Slept: 0/1" is not left to you: the next sleep runs to the full wake levels', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.quests = [{ id: 9, title: 'Take a break (The Last Frontier)', accepted: true, finishable: false, requirements: [req('Slept: 0/1', null)] }];
+  });
+  await T._.loadJobs(true);
+  await T._.loadMap(true);
+  await T._.loadQuests(true);
+  T._.planNext([]);
+  assert.ok(!(T.caches.lastBlocked && T.caches.lastBlocked.has && T.caches.lastBlocked.has(9)), 'not "needs you"');
+  const w = T._.wakeTarget({ type: 'sleep', queueId: 1 });
+  assert.equal(w.why, 'a quest step wants a full sleep');
+  assert.equal(w.e, T.state.settings.wakeEnergyPct);
+});
+
 (async () => {
   let failed = 0;
   for (const t of tests) {

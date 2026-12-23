@@ -73,7 +73,7 @@ Then, on the Trades tab → **Telegram commands**:
 |---|---|
 | `start` / `stop` | Starts or stops the bot |
 | `work Picking cotton 2h` | That job first for that long (default 2 h, at most 24 h), then back to the normal plan. `work stop` ends it |
-| `sell 10 Feather at 9` | Lists 10 Feathers at $9 each at the home-town market for 2 days, now or next time it's there. Without a price: 90 % of the store's price. Items its own quests need are kept |
+| `sell 10 Feather at 9` | Lists 10 Feathers at the home-town market, now or next time it's there: an auction from the shop value + $10, with $9 each as the buy-now price, for the days set in Items → Sell what nothing needs (5 by default; 2 before 2.4.0). Without a price: 90 % of the store's price. Items its own quests need are kept |
 | `set farmmode xp` | One of: `farmmode` (quests, xp, money), `duelrisk`, `build`, `duels`, `duelenergy`, `repeatable`, `crafting`, `craftwhenidle`, `buying`, `buymax`, `daymax` (these two only lower), `wakeenergy`, `jobitems` |
 | `skip <words>` / `unskip <words>` | Leaves a quest out, or takes it back |
 | `place <name> = <spot>` | Tells it where a quest place is |
@@ -103,8 +103,9 @@ sell 10 Feather at 9
 - **Long threads:** a helper reads the first page of a telegram. Send each batch of commands as a new telegram (the
   **Send** button does) rather than replying in a very long thread.
 - **Answers are cut at about 2,000 characters.** Use `log 10` rather than `log 80`.
-- **`sell` lists for everyone** on the home-town market. A town-only listing isn't possible yet: the game's value for
-  it isn't known.
+- **`sell` lists for everyone** on the home-town market. AutoFarm can't list for town members only yet, because the
+  game's value for it isn't known. The [Market Helper](docs/MARKET-HELPER.md) add-on can: it learns the value from
+  one listing of yours.
 - **Dry run** (Settings) sends and runs nothing.
 - **Back to another edition:** install the [helper](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/helper/tw-autofarm.user.js)
   or [normal](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js) edition. It replaces

@@ -20,7 +20,8 @@ crafting and item upgrades. Leave it running and come back to level-ups.
 **[➜ Install](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/telegram/tw-autofarm.user.js)** ·
 [Documentation](docs/README.md) ·
 [Command card](docs/COMMANDS.md) ·
-[Wiki](https://github.com/opsecfreak/tw-autofarm/wiki)
+[Wiki](https://github.com/opsecfreak/tw-autofarm/wiki) ·
+[Add-ons](addons/README.md)
 
 ![The AutoFarm button and panel in the game page](docs/img/overview.png)
 
@@ -45,10 +46,15 @@ Pictures for every step: [docs/INSTALL.md](docs/INSTALL.md). Updates come by the
 - **Levels:** when no quest needs anything, it works the jobs with the most XP per energy point.
 - **Looks after itself:** sleeps in your town's hotel when energy or HP runs out, uses energy and health items,
   reloads the page if the game hangs.
-- **Money:** banks in your home town before you carry much, sells what nothing needs.
+- **Money and the market:**
+  - banks in your home town before you carry much;
+  - sells what nothing needs, including other professions' recipes, as 5-day auctions from the shop value + $10;
+  - buys quest items and upgrade copies within your limits.
 - **Clothes and duels:** the best set for each job, the duel set for duels, duels only when the odds are good.
-- **Skills and upgrades:** spends new skill points where you're furthest behind (gear counted half), keeps the copies
-  an item upgrade needs and says when 3 are ready.
+- **Skills and upgrades:**
+  - spends new skill points where you're furthest behind (gear counted half);
+  - keeps the copies an item upgrade needs;
+  - upgrades by itself when 3 are ready, for dollars only, never nuggets.
 - **Shows its work:** a log line for everything, a report since you left, an Advisor tab, a command box.
 
 ## Documentation
@@ -60,14 +66,27 @@ Pictures for every step: [docs/INSTALL.md](docs/INSTALL.md). Updates come by the
 | [Your town](docs/TOWN.md) | What your town needs, banking, the treasury share, a message to share with your town |
 | [The tabs](docs/TABS.md) | Every tab, one by one |
 | [Command card](docs/COMMANDS.md) | Every command for the command box ([page version](docs/command-card.html)) |
-| [What's new](docs/WHATS-NEW.md) | 2.0 to 2.3.0 |
+| [What's new](docs/WHATS-NEW.md) | 2.0 to 2.4.0 |
 | [Safety](docs/SAFETY.md) | What it never does |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | No button, two tabs, not banking and more |
 | [A helper character](docs/HELPER-CHARACTER.md) | Asking a second character in your town for items |
+| [Market Helper (add-on)](docs/MARKET-HELPER.md) | Selling what you don't need, auctions with last-second bids, buy-now, prices |
 | [For developers](docs/DEVELOPERS.md) | Tests, the preview page, the license |
 
 The [wiki](https://github.com/opsecfreak/tw-autofarm/wiki) has all of this and more: best settings, tweaking, the log
 and report, privacy.
+
+## Add-on scripts
+
+Separate scripts with their own button. They run next to AutoFarm or on their own, and never replace it. All of them
+are listed in [addons/](addons/README.md).
+
+| Add-on | What it does | Install |
+|---|---|---|
+| **[TW Market Helper](docs/MARKET-HELPER.md)** | Sorts your bag into what you still need and what can go, and sells what you tick in one go: on your home-town market (everyone or town members, 1 to 7 days) or to the shop. Watches your auctions and bids again in the last seconds, never above your cap. Buys under your buy-now limits. Remembers prices and reads the game's outbid telegrams. | [Install](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/addons/tw-market-helper.user.js) |
+| **[TW Item Manager](https://github.com/opsecfreak/tw-autofarm/blob/item-manager/ITEM-MANAGER.md)** | Spare items to your town's market by itself, and your best gear on | [Install](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/item-manager/tw-item-manager.user.js) |
+
+![The Market Helper's Sell tab, with filters](docs/img/market/sell-filters.png)
 
 ## This edition
 

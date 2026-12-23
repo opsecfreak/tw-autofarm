@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TW AutoFarm - quest items, XP grind, task chain
 // @namespace    twaf.local
-// @version      2.3.0
+// @version      2.4.0
 // @homepage     https://github.com/opsecfreak/tw-autofarm
 // @supportURL   https://github.com/opsecfreak/tw-autofarm/issues
 // @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/telegram/tw-autofarm.user.js
@@ -31,7 +31,7 @@
   'use strict';
   const TEST = !!window.__TWAF_TEST__;
   if (window.TWAF && window.TWAF.version && !TEST) return; // already running in this page
-  const VERSION = '2.3.0 telegram';
+  const VERSION = '2.4.0 telegram';
 
   // ---------------------------------------------------------------- constants & defaults
   const DUR_KEYS = ['short', 'middle', 'long']; // 15 s, 10 min, 1 h
@@ -162,6 +162,11 @@
     upgradeBuy: true, // ...buy the missing copies at the home-town tailor, gunsmith and general store
     upgradeBuyMax: 500, // ...at most this much per piece
     upgradeDayMax: 1500, // ...and this much a day (it also counts toward the market's daily limit)
+    upgradeAuto: true, // v2.4.0: do the upgrade itself, for dollars only (cash on hand covers twice the estimate); stops for good if nuggets ever drop
+    upgradeCostMax: 2000, // ...at most this much per upgrade
+    upgradeMarketMax: 1000, // ...copies an upgrade needs: bought on the market or ordered up to this much a piece
+    sellRecipes: true, // v2.4.0: sell recipes of other professions and copies of recipes you already know
+    listDays: 5, // v2.4.0: market listings run this many days (an auction from the shop value + $10, for everyone)
     buildSkills: 'build:3, repair:1, leadership:1', // construction clothes: skill weights
     useItems: true, // use items that give XP or money; energy / health items when you run out
     marketBuyQuest: true, // home town: buy quest items no job gives (shops, market, or a "wanted" order)
@@ -1456,6 +1461,7 @@
           why = 'needs "' + strip(self[1]) + '" first, given somewhere unknown';
           continue;
         }
+        if (/^slept\b/i.test(info)) continue; // v2.4.0: the next sleep does it (a full one: wakeTarget)
         why = 'needs you: ' + info;
       }
       if (why) out.set(quest.id, why);
@@ -3739,7 +3745,7 @@
     if (head && !isSleepTask(head)) return false;
     if (now() - (state.lastSellAt || 0) < 30 * 60000) return false;
     state.lastSellAt = now();
-    const list = sellCandidates().concat(gearSellCandidates().filter(gearForShop).slice(0, 10));
+    const list = sellCandidates().concat(gearSellCandidates().filter(gearForShop).slice(0, 10), recipeSellCandidates().filter(gearForShop).slice(0, 10));
     if (!list.length) return false;
     if (s.dryRun) {
       logOnce('dry', '[dry run] would sell ' + list.map((x) => x.count + '× ' + x.name).join(', '));
@@ -4619,7 +4625,7 @@
     const name = G.itemName(e.itemId);
     const offers = await marketSearch(name, false);
     if (!offers) return false;
-    const cap = Math.min(Number(S().marketBuyMax) || 0, marketBudget());
+    const cap = Math.min(e.cap != null ? Number(e.cap) || 0 : Number(S().marketBuyMax) || 0, marketBudget()); // v2.4.0: e.cap (upgrade copies)
     const h = G.homeTown();
     const pickupSecs = (Number(S().marketPickupMin) || 0) * 60;
     const reach = (o) => atHomeMarket(o) || (pickupSecs > 0 && h && o.x && wayTime(h, o) <= pickupSecs && !!marketTownAt(o.x, o.y));
@@ -4661,7 +4667,7 @@
     if (prev && now() - prev.at < days * 86400000) return false;
     const it = G.item(e.itemId) || {};
     const floor = Math.max(1, Number(it.sell_price) || 0);
-    const cap = Math.min(Number(S().marketBuyMax) || 0, marketBudget());
+    const cap = Math.min(e.cap != null ? Number(e.cap) || 0 : Number(S().marketBuyMax) || 0, marketBudget()); // v2.4.0: e.cap (upgrade copies)
     const unit = Math.min(cap, Math.max(floor, Number(it.price) || 0 || Math.min(cap, 50)));
     if (!(unit >= floor) || unit > cap) return false;
     const count = Math.max(1, e.need);
@@ -4687,7 +4693,7 @@
     const s = S();
     if (!state.listed || typeof state.listed !== 'object') state.listed = {};
     let did = 0;
-    const gearList = s.sellSpareGear === 'market' ? gearSellCandidates().filter((g) => !gearForShop(g)).slice(0, 4) : [];
+    const gearList = (s.sellSpareGear === 'market' ? gearSellCandidates().filter((g) => !gearForShop(g)).slice(0, 4) : []).concat(recipeSellCandidates().filter((g) => !gearForShop(g)).slice(0, 4)); // v2.4.0: recipes too
     // v1.9.9: spare gear is listed even with "sell products on the market" off (the helper character keeps that off)
     for (const x of (s.marketSell ? sellCandidates().slice(0, 6) : []).concat(gearList)) {
       const it = G.item(x.itemId) || {};
@@ -4718,8 +4724,9 @@
       const rival = (offers || []).filter((o) => o.base === x.base && o.buyNow > 0).map((o) => o.buyNow / o.count).sort((a, b) => a - b)[0];
       let unit = Math.floor((Number(it.price) || x.price * 2) * 0.9);
       if (rival) unit = Math.min(unit, Math.floor(rival) - 1);
-      const days = 2;
-      const total = unit * x.count;
+      const days = Math.max(1, Math.min(7, Number(s.listDays) || 5)); // v2.4.0
+      const start = x.count * x.price + 10; // v2.4.0: the auction starts at the shop value + $10 ("auction price not high enough" below that)
+      const total = Math.max(unit * x.count, start + 1);
       const fee = Math.ceil(Math.trunc(total * 0.02 * 10 + days * 3) / 10);
       if (!(unit > x.price) || total - fee - shopTotal < minProfit) {
         if (x.gear) state.listed[x.base] = { at: now(), days: 0, tries: 1, ok: false, shop: true }; // not worth it: the shop
@@ -4728,7 +4735,7 @@
       let r;
       if (x.gear) setSellPermit(x, x.count, total);
       try {
-        r = await ajax('call', 'building_market', 'putup', { town_id: h.id, item_id: x.itemId, itemcount: x.count, auctioncount: 1, sellrights: 2, auctionlength: days, description: '', direction: 'SELL', bidtype: 0, maxprice: total });
+        r = await ajax('call', 'building_market', 'putup', { town_id: h.id, item_id: x.itemId, itemcount: x.count, auctioncount: 1, sellrights: 2, auctionlength: days, description: '', direction: 'SELL', bidtype: 0, auctionprice: start, maxprice: total });
       } catch (err) {
         r = { error: true, msg: err.message };
       }
@@ -5627,7 +5634,7 @@
     C.tgSellAt = 0;
     save();
     const h = G.homeTown();
-    return 'Listing ' + count + '× ' + name + ' at $' + num(unit) + ' each on the ' + ((h && h.name) || 'home-town') + ' market ' + (G.inHomeTown() ? 'now' : 'next time it is there') + ' (2 days).';
+    return 'Listing ' + count + '× ' + name + ' at $' + num(unit) + ' each on the ' + ((h && h.name) || 'home-town') + ' market ' + (G.inHomeTown() ? 'now' : 'next time it is there') + ' (' + Math.max(1, Math.min(7, Number(S().listDays) || 5)) + ' days, an auction from the shop value + $10).';
   }
   async function tgSellPending() {
     if (!Array.isArray(state.tgSell) || !state.tgSell.length || S().dryRun) return false;
@@ -5645,7 +5652,7 @@
       }
       let r;
       try {
-        r = await ajax('call', 'building_market', 'putup', { town_id: h.id, item_id: e.itemId, itemcount: count, auctioncount: 1, sellrights: 2, auctionlength: 2, description: '', direction: 'SELL', bidtype: 0, maxprice: e.unit * count });
+        r = await ajax('call', 'building_market', 'putup', { town_id: h.id, item_id: e.itemId, itemcount: count, auctioncount: 1, sellrights: 2, auctionlength: Math.max(1, Math.min(7, Number(S().listDays) || 5)), description: '', direction: 'SELL', bidtype: 0, auctionprice: count * (Number((G.item(e.itemId) || {}).sell_price) || 0) + 10, maxprice: Math.max(e.unit * count, count * (Number((G.item(e.itemId) || {}).sell_price) || 0) + 11) });
       } catch (err) {
         r = { error: true, msg: err.message };
       }
@@ -9376,13 +9383,22 @@
       if (!it || !it.type || it.type === 'yield' || WEAR_SLOTS.indexOf(it.type) < 0) continue;
       const b = baseId(x.itemId);
       if (keepItem(it) || keep[b] || reserve[b] || wishes[b]) continue;
-      if (it.set || it.set_id) continue; // set pieces: their bonus is worth more than the price
+      // set pieces: their bonus is worth more than the price. v2.4.0: but a second copy of one that can't be upgraded is spare
+      let setN = -1;
+      if (it.set || it.set_id) {
+        if (upgradeable(it)) continue;
+        setN = x.count + (wornBases.has(b) ? 1 : 0) - 1;
+        if (setN <= 0) continue;
+      }
       if (Number(it.level) > G.level()) continue; // for later
       const price = Number(it.sell_price) || 0;
       if (!(price > 0)) continue; // can't be sold
       let n;
       let why;
-      if (wornBases.has(b)) {
+      if (setN >= 0) {
+        n = Math.min(setN, x.count);
+        why = 'extra copy of a set piece (it can\'t be upgraded)';
+      } else if (wornBases.has(b)) {
         n = x.count;
         why = 'you wear one';
       } else if (used.has(b)) {
@@ -9549,6 +9565,16 @@
         noteExtra('market', 'Bought ' + t.name + ' $' + num(sh.price) + ' (upgrade copy)');
       }
     }
+    // v2.4.0: what the shops don't sell: a market offer up to upgradeMarketMax a piece, else a buy order at that price
+    const cap = Number(s.upgradeMarketMax) || 0;
+    if (cap > 0) {
+      C.upT = null;
+      for (const t of upgradeTargets(true).filter((x) => x.missing > 0 && x.missing <= 8 && x.level <= G.level() && !shops[x.base]).slice(0, 3)) {
+        const e = { base: t.base, itemId: fullId(t.base), need: t.missing, quests: ['an upgrade of ' + t.name], cap };
+        if (await buyFromMarket(e)) did++;
+        else if (await placeBuyOrder(e, h)) did++;
+      }
+    }
     if (did) {
       C.upT = null;
       upgradeNotice(upgradeTargets(true));
@@ -9556,17 +9582,123 @@
     }
     return did > 0;
   }
+  // v2.4.0: the upgrade itself, for dollars only. The game charges dollars or nuggets; your own upgrade showed dollars
+  // taken from the cash on hand. The price is estimated from the upgrades seen (dollars paid / shop price / new level,
+  // the highest one seen), and the bot upgrades only with at least twice that in cash. A minute later it checks the
+  // nuggets; if they ever dropped, automatic upgrades stop for good.
+  const nugNow = () => {
+    try {
+      const n = Number(Character.nuggets);
+      return isFinite(n) ? n : null;
+    } catch (e) {
+      return null;
+    }
+  };
+  function upCostRatio() {
+    let best = 0;
+    for (const u of (state.upgLearn && state.upgLearn.upgrades) || []) {
+      const id = Number(u.params && u.params.item_id) || 0;
+      const lv = upLevel(id) + Math.max(1, Number(u.params && u.params.upgrade_amount) || 1);
+      const price = Number((G.item(fullId(baseId(id))) || {}).price) || 0;
+      const paid = (Number(u.cash0) || 0) - (Number(u.cash1) || 0);
+      if (price > 0 && paid > 0 && !(u.nug0 != null && u.nug1 != null && u.nug1 < u.nug0)) best = Math.max(best, paid / (price * lv));
+    }
+    return best;
+  }
+  function upNuggetCheck() {
+    const p = state.upgPending;
+    if (!p || now() - p.at < 60000) return;
+    const n1 = nugNow();
+    if (p.nug0 != null && n1 != null && n1 < p.nug0) {
+      state.upgAutoOff = 'nuggets went from ' + p.nug0 + ' to ' + n1 + ' after upgrading ' + p.name;
+      S().upgradeAuto = false;
+      log('Automatic upgrades STOPPED for good: ' + state.upgAutoOff + '. Upgrade by hand from now on, and send Copy diagnostics.', 'error');
+    }
+    state.upgPending = null;
+    save();
+  }
+  async function maybeUpgradeAuto() {
+    const s = S();
+    if (!s.upgradeOn || !s.upgradeAuto || s.dryRun || state.upgAutoOff || G.level() < 20) return false;
+    upNuggetCheck();
+    if (state.upgPending || state.upgAutoOff || now() - (C.upAutoAt || 0) < 10 * 60000) return false;
+    C.upAutoAt = now();
+    const ratio = upCostRatio();
+    const nug0 = nugNow();
+    if (!state.upAutoTried || typeof state.upAutoTried !== 'object') state.upAutoTried = {};
+    for (const t of upgradeTargets(true)) {
+      if (t.ready < 0) continue;
+      const lvl = t.ready;
+      const key = t.base + ':' + lvl;
+      if (now() - (Number(state.upAutoTried[key]) || 0) < 6 * 3600000) continue;
+      if (!ratio) {
+        logOnce('upnoratio', 'Ready to upgrade ' + t.name + ': the bot does it by itself once it has seen one upgrade of yours (it learns the price from it).', 'warn');
+        return false;
+      }
+      if (nug0 == null) {
+        logOnce('upnonug', 'Automatic upgrades wait: the nugget count cannot be read, so the bot cannot check that no nuggets are spent.', 'warn');
+        return false;
+      }
+      const inBag = G.bagItems().filter((x) => baseId(x.itemId) === t.base && upLevel(x.itemId) === lvl).reduce((a, x) => a + x.count, 0);
+      if (inBag < 3) {
+        logOnce('upworn' + key, 'Ready to upgrade ' + t.name + ', but one of the 3 is worn: it goes when 3 are in the bag (or take it off and upgrade it yourself).', 'warn');
+        continue;
+      }
+      const price = Number(t.price) || 0;
+      if (!(price > 0)) continue;
+      const est = Math.ceil(ratio * price * (lvl + 1));
+      if (est > (Number(s.upgradeCostMax) || 0)) {
+        logOnce('upcost' + key, 'Upgrading ' + t.name + ' to level ' + (lvl + 1) + ' costs about $' + num(est) + ', over the limit of $' + num(Number(s.upgradeCostMax) || 0) + ' (Items tab → Upgrades). Yours to do by hand.', 'warn');
+        continue;
+      }
+      if (G.cash() < est * 2 + 50) {
+        logOnce('upcash' + key, 'Upgrading ' + t.name + ' waits for cash: about $' + num(est) + ', and it upgrades only with $' + num(est * 2 + 50) + ' on hand, so the game takes dollars.', 'warn');
+        continue;
+      }
+      if (dayCount('upcost').n + est > (Number(s.upgradeDayMax) || 0)) continue;
+      state.upAutoTried[key] = now();
+      const cash0 = G.cash();
+      let r;
+      C.upBot = true;
+      try {
+        r = await ajax('call', 'item_upgrade', 'upgrade', { item_id: fullId(t.base) + lvl, upgrade_amount: 1 });
+      } catch (e) {
+        r = { error: true, msg: e.message };
+      } finally {
+        C.upBot = false;
+      }
+      if (!r || r.error) {
+        log('Could not upgrade ' + t.name + ': ' + errText(r), 'warn');
+        continue;
+      }
+      state.upgPending = { at: now(), nug0, cash0, name: t.name, lvl: lvl + 1, est };
+      dayCount('upcost').n += est;
+      log('Upgraded ' + t.name + ' to level ' + (lvl + 1) + ' (about $' + num(est) + ' from your cash; the nuggets are checked in a minute).', 'good');
+      noteExtra('items', 'Upgraded ' + t.name + ' to level ' + (lvl + 1));
+      C.upT = null;
+      save();
+      return true; // one at a time: the bag catches up first
+    }
+    return false;
+  }
   // A log line (once) for every piece with 3 copies of one level.
   function upgradeNotice(list) {
     for (const t of list || [])
       if (t.ready >= 0) logOnce('upready' + t.base + ':' + t.ready, 'Ready to upgrade: 3× ' + t.name + (t.ready ? ' (level ' + t.ready + ')' : '') + ' → level ' + (t.ready + 1) + '. Inventory → "Upgrade Items"' + (t.worn === t.ready ? ' (take off the one you wear first)' : '') + '. The game shows the price: dollars or nuggets.', 'good');
   }
+  const upAutoText = () => {
+    const s = S();
+    if (state.upgAutoOff) return 'Automatic upgrades are stopped: ' + state.upgAutoOff + '.';
+    if (!s.upgradeAuto) return 'Automatic upgrades are off.';
+    const r = upCostRatio();
+    return r ? 'Automatic upgrades: on, dollars only (about ' + r.toFixed(1) + '× the shop price per level, learned from your upgrades; only with twice that in cash).' : 'Automatic upgrades start once the bot has seen one upgrade of yours (it learns the price from it).';
+  };
   const upLevelsText = (lv) => Object.keys(lv).sort().map((l) => lv[l] + '×' + (Number(l) ? ' level ' + l : '')).join(', ');
   function upgradesText() {
     const list = upgradeTargets(true);
     if (!S().upgradeOn) return 'Upgrades are off (Items tab → Upgrades).';
     if (!list.length) return 'No upgradeable gear in use (items that need a level under 20 cannot be upgraded).';
-    return 'Upgrades up to level ' + upTarget() + ' (' + Math.pow(3, upTarget()) + ' copies):\n' + list.slice(0, 20).map((t) => (t.ready >= 0 ? 'READY ' : '') + t.name + ': ' + upLevelsText(t.levels) + (t.missing ? ' · ' + t.missing + ' more needed' : ' · enough') + (C.upShops && C.upShops.map[t.base] ? ' · $' + num(C.upShops.map[t.base].price) + ' at the ' + C.upShops.map[t.base].win.replace('building_', '') : '')).join('\n');
+    return upAutoText() + '\nUpgrades up to level ' + upTarget() + ' (' + Math.pow(3, upTarget()) + ' copies):\n' + list.slice(0, 20).map((t) => (t.ready >= 0 ? 'READY ' : '') + t.name + ': ' + upLevelsText(t.levels) + (t.missing ? ' · ' + t.missing + ' more needed' : ' · enough') + (C.upShops && C.upShops.map[t.base] ? ' · $' + num(C.upShops.map[t.base].price) + ' at the ' + C.upShops.map[t.base].win.replace('building_', '') : '')).join('\n');
   }
   // Watch the game's own upgrade window: what it loads and what your upgrade sends and gets back (never sent by the
   // bot itself). Shown in Copy diagnostics, so the last click can be automated once it is known (dollars only).
@@ -9580,15 +9712,15 @@
         return null;
       }
     };
-    const record = (kind, params, resp, cash0, nug0) => {
+    const record = (kind, params, resp, cash0, nug0, byBot) => {
       try {
         if (!state.upgLearn || typeof state.upgLearn !== 'object') state.upgLearn = {};
         const sample = (o) => JSON.stringify(o === undefined ? null : o).slice(0, 2500);
         if (kind === 'index') state.upgLearn.index = { at: now(), keys: resp && typeof resp === 'object' ? Object.keys(resp).slice(0, 30) : [], sample: sample(resp) };
         else {
-          const e = { at: now(), params, resp: sample(resp), cash0, cash1: G.cash(), nug0, nug1: nug() };
+          const e = { at: now(), params, resp: sample(resp), cash0, cash1: G.cash(), nug0, nug1: nug(), by: byBot ? 'bot' : 'you' };
           state.upgLearn.upgrades = [e].concat(state.upgLearn.upgrades || []).slice(0, 5);
-          log('Saw your item upgrade (item ' + (params && params.item_id) + '): cash $' + num(cash0) + ' → $' + num(e.cash1) + (nug0 != null ? ', nuggets ' + nug0 + ' → ' + e.nug1 : '') + '. Send Copy diagnostics once, so a later version can do this step for you (dollars only).', 'good');
+          if (!byBot) log('Saw your item upgrade (item ' + (params && params.item_id) + '): cash $' + num(cash0) + ' → $' + num(e.cash1) + (nug0 != null ? ', nuggets ' + nug0 + ' → ' + e.nug1 : '') + '. Send Copy diagnostics once, so a later version can do this step for you (dollars only).', 'good');
           C.upT = null;
         }
         save();
@@ -9607,11 +9739,12 @@
             const cash0 = G.cash();
             const nug0 = nug();
             const p = Object.assign({}, params || {});
+            const byBot = !!C.upBot; // v2.4.0
             args[3] = function (resp) {
               try {
                 return cb.apply(this, arguments);
               } finally {
-                setTimeout(() => record(kind, p, resp, cash0, nug0), 1500);
+                setTimeout(() => record(kind, p, resp, cash0, nug0, byBot), 1500);
               }
             };
             return orig.apply(this, args);
@@ -9628,6 +9761,31 @@
     wrap('remoteCall');
     wrap('remoteCallMode');
     return true;
+  }
+
+  // v2.4.0: recipes nothing needs: another profession's (not in your profession's list), or ones you already know.
+  // Your own profession's recipes you don't know yet stay (Learn recipes learns them).
+  function recipeSellCandidates() {
+    if (!S().sellRecipes) return [];
+    const prof = Number(G.professionId()) || 0;
+    const mine = RECIPES[prof] ? new Set(RECIPES[prof].map(baseId)) : null;
+    const known = new Set(((C.craft && C.craft.recipes) || []).filter((r) => r.learned).map((r) => baseId(r.id)));
+    const keep = state.keepItems || {};
+    const out = [];
+    for (const x of G.bagItems()) {
+      const it = x.item;
+      if (!it || it.type !== 'recipe') continue;
+      const b = baseId(x.itemId);
+      if (keep[b] || keepItem(it)) continue;
+      const rp = Number(it.profession_id || it.profession || 0) || 0;
+      const foreign = rp && prof ? rp !== prof : mine ? !mine.has(b) : false;
+      const learned = known.has(b);
+      if (!foreign && !learned) continue;
+      const price = Number(it.sell_price) || 0;
+      if (!(price > 0)) continue;
+      out.push({ base: b, itemId: x.itemId, name: strip(it.name), count: x.count, price, inv: x.inv, gear: true, recipe: true, why: foreign ? 'a recipe for another profession' : 'a recipe you already know', ready: true, shopPrice: Number(it.price) || 0, type: it.type });
+    }
+    return out.sort((a, b) => b.price * b.count - a.price * a.count);
   }
 
   // Gear goes to the shop when the market isn't worth it, or its listing ran out.
@@ -10078,6 +10236,8 @@
   function wakeTarget(head) {
     const s = S();
     const full = (isOwnTask(head) && state.sleepWake) || { e: s.wakeEnergyPct, h: s.wakeHpPct };
+    // v2.4.0: a quest step wants a sleep ("Slept: 0/1"): this one runs to the full wake levels
+    if (C.quests && C.quests.list.some((q) => !state.excludedQuests[q.id] && q.reqs.some((r) => !r.solved && /^slept\b/i.test(r.info || '')))) return { e: full.e, h: full.h, why: 'a quest step wants a full sleep' };
     // XP or money farm (Level up mode): up as soon as there is energy for a few runs of the best job and the HP
     // is clear of the sleep level (duels still wait for their own HP level).
     if (s.smartWake && farmMode() !== 'quests' && C.jobs) {
@@ -10269,6 +10429,7 @@
     await checkWanted();
     await maybeMarket(q0);
     await maybeUpgradeBuy(); // v2.2.0
+    await maybeUpgradeAuto(); // v2.4.0
     await maybeSell(q0);
     await maybeDeposit(q0);
     await helperSide(); // helper edition: deliveries and bank transfers to the main character
@@ -11528,7 +11689,10 @@
         '<div class="row"><label>For</label>' + sel('upgradeKeep', [['used', 'gear I wear or a set of mine uses'], ['all', 'every upgradeable piece I own']]) + '</div>' +
         UI.chk('upgradeBuy', 'Buy the missing copies at the home-town tailor, gunsmith and general store') +
         UI.num('upgradeBuyMax', '...at most this much per piece ($)') +
-        UI.num('upgradeDayMax', '...and this much a day ($)');
+        UI.num('upgradeDayMax', '...and this much a day ($)') +
+        UI.chk('upgradeAuto', 'Do the upgrade myself when it costs dollars (never nuggets)') +
+        UI.num('upgradeCostMax', '...at most this much per upgrade ($)') +
+        UI.num('upgradeMarketMax', 'Copies the shops don\'t sell: buy on the market or order, up to this much a piece ($)');
       if (s.upgradeOn) {
         const list = upgradeTargets();
         const sh = (C.upShops && C.upShops.map) || {};
@@ -11537,7 +11701,7 @@
           : '<div class="muted">No upgradeable gear in use yet.</div>';
       }
       const seen = state.upgLearn && state.upgLearn.upgrades && state.upgLearn.upgrades.length;
-      h += '<div class="muted">The upgrade itself: Inventory → "Upgrade Items" (take a worn piece off first). It costs dollars or nuggets depending on the item, and the game shows which before you click: that click stays yours. ' + (seen ? 'Your upgrade was recorded: send Copy diagnostics once, so a later version can do it for you (dollars only).' : 'When you upgrade once, the bot records what the game sends (Copy diagnostics).') + ' Items that need a level under 20 can\'t be upgraded (except the donkey and grey rags). Upgraded items sell to the shops (same price) but not on the market.</div>';
+      h += '<div class="muted">' + upAutoText() + ' The upgrade by hand: Inventory → "Upgrade Items" (take a worn piece off first). It costs dollars or nuggets depending on the item. ' + (seen ? 'Your upgrade was recorded: send Copy diagnostics once, so a later version can do it for you (dollars only).' : 'When you upgrade once, the bot records what the game sends (Copy diagnostics).') + ' Items that need a level under 20 can\'t be upgraded (except the donkey and grey rags). Upgraded items sell to the shops (same price) but not on the market.</div>';
       return h + '</fieldset>';
     },
     // The daily meeting in the home town (same hour on both computers: stored in UTC, shown in your own time).
@@ -12139,7 +12303,7 @@
         '<div class="row"><input list="twaf-items" data-f="matitem" style="flex:1" placeholder="add an item (type to search)"><datalist id="twaf-items">' + UI.itemOptions() + '</datalist><input type="number" data-f="matcount" value="10"><button data-a="matadd">Add</button></div>' +
         '<div class="muted">Items your quests need come first and are never counted here.</div></fieldset>';
       // Selling
-      html += '<fieldset><legend>Sell what nothing needs</legend>' + UI.chk('autoSell', 'Sell products no quest, recipe or stock list needs, at my home-town general store (while I am in town)') + UI.num('sellKeep', 'Keep this many of each');
+      html += '<fieldset><legend>Sell what nothing needs</legend>' + UI.chk('autoSell', 'Sell products no quest, recipe or stock list needs, at my home-town general store (while I am in town)') + UI.num('sellKeep', 'Keep this many of each') + UI.chk('sellRecipes', 'Sell recipes of other professions and ones I already know') + UI.num('listDays', 'Market listings: days (an auction from the shop value + $10, for everyone)');
       const sell = sellCandidates();
       if (G.bagItems().length) {
         html += sell.length
@@ -13104,7 +13268,7 @@
     stop: () => setRunning(false),
     cmd: (t) => runCommand(t), // v2.1.4: the command box
     // exposed for the test harness
-    _: { tgTick, tgHelperTick, tgMainTick, tgSendCommands, tgDailyReport, tgCommand, workCommand, sellCommand, tgSellPending, pinnedJob, deliverToMain, sendToMain, helperSide, mainOrders, syncMainStock, upgradeTargets, upgradeable, upCopies, upSpare, maybeUpgradeBuy, upgradesText, watchUpgrade, goalPoints, goalAttrs, skillHave, skillGapRows, skillsText, skillOvFrom, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
+    _: { maybeUpgradeAuto, upCostRatio, upNuggetCheck, recipeSellCandidates, upAutoText, tgTick, tgHelperTick, tgMainTick, tgSendCommands, tgDailyReport, tgCommand, workCommand, sellCommand, tgSellPending, pinnedJob, deliverToMain, sendToMain, helperSide, mainOrders, syncMainStock, upgradeTargets, upgradeable, upCopies, upSpare, maybeUpgradeBuy, upgradesText, watchUpgrade, goalPoints, goalAttrs, skillHave, skillGapRows, skillsText, skillOvFrom, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
       mixCrafting, dressForQueue, tripStep, tripPlaces, awayBankStop, maybeDepositAway, levelStart, levelLine, maybeUseItems, wearQuestItems, craftBlockers, fastestAnimal, parseStep, timeRuns, stepPlan, loadBuild, planBuild, feederRecipes, planAhead, giversHere, arriveHere, atGiver, maybeDuelNpc, parseSkills, setWear, unusedClothes, materialNeeds, planMaterials, wayStop, sellCandidates, maybeSell, maybeCraft, loadCraft, craftTargets, craftFocus, trackQueue, trackBag, reportSections, reportText, newReport, acquireQuests, visitGiver, dressFor, dressDefault, dressForTask, taskStarted, helperKeepsQuests, seedStock, questReserve, localDate, renderItemsHtml: () => UI.renderItems,
         setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, adviceOptions, adviceMeasured, adviceVerdict, recipeEconomics, oppRecord, oppBounty, questRewardXp, questRecipeFor, resolveSpot, itemNeeds, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea,
         noDuels, keyJobs, hpPerPoint, unlockGoals, pointText, skillGoals, placedPoints, shiftWeights, shiftPlan, shamanFromCode, shamanTpl, shamanPayload, watchShaman, learnShaman, queueShift, maybeShift, runShift, shiftTargets, gearSellCandidates, gearForShop, gearInUse, sellOnMarket, isHelperChar,

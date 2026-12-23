@@ -131,12 +131,19 @@ Quests are turned in automatically once they're finished, and new saloon quests 
   - learns new recipes.
 - **Keep in stock:** products to keep farming during the XP grind.
 - **Sell what nothing needs:** sells products that no quest, recipe or stock list needs, at your home-town general
-  store. It keeps a few of each.
-- **Market:** buys quest items within your limits, at your home town only.
+  store. It keeps a few of each. It also sells recipes of other professions and copies of recipes you know (2.4.0).
+  Market listings are auctions from the shop value + $10, for everyone, for the days you set (5 by default).
+- **Market:** buys quest items within your limits, at your home town only. It also buys the copies an upgrade needs
+  at up to $1,000 a piece, or puts up a buy order for them (2.4.0).
 - **Items it uses:** XP and money items at once, energy items when out of energy, health items when hurt.
 - **Clothes:** the best set per job, using the game's own item calculator.
-- **Upgrades:** keeps the copies an upgrade needs, buys missing ones at the home-town shops within your limits,
-  and says when 3 are ready (see [What's new](WHATS-NEW.md)).
+- **Upgrades:**
+  - keeps the copies an upgrade needs;
+  - buys missing ones at the home-town shops, or on the market, within your limits;
+  - when 3 are in the bag, upgrades the piece itself, for dollars only (2.4.0). It stops for good if nuggets ever go
+    down.
+
+  See [What's new](WHATS-NEW.md).
 
 # Trades
 

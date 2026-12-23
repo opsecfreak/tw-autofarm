@@ -1,6 +1,6 @@
 # TW AutoFarm documentation
 
-The normal edition, for one character, version 2.3.0.
+The normal edition, for one character, version 2.4.0.
 **[➜ Install](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js)** ·
 [Latest release](https://github.com/opsecfreak/tw-autofarm/releases/latest)
 
@@ -18,7 +18,8 @@ The normal edition, for one character, version 2.3.0.
   Settings, Log.
 - **[Command card](COMMANDS.md):** every command for the command box, the `set` names and good combinations. There's
   also a [page version](command-card.html) with copy buttons: download it and open it in your browser.
-- **[What's new](WHATS-NEW.md):** 2.0 to 2.3.0 (skill points by goals, item upgrades, quests and duels).
+- **[What's new](WHATS-NEW.md):** 2.0 to 2.4.0 (upgrades by itself for dollars, upgrade copies from the market,
+  recipe selling, 5-day auctions, skill points by goals, quests and duels).
 
 ## When something's off
 
@@ -27,6 +28,10 @@ The normal edition, for one character, version 2.3.0.
 
 ## More
 
+- **[Market Helper (add-on)](MARKET-HELPER.md):** a separate script with three jobs:
+  - selling what you don't need in one go, with filters, prices, market or shop;
+  - auctions with last-second bids up to your cap;
+  - buy-now, prices, and your outbid telegrams. All add-ons are in [addons/](../addons/README.md).
 - **[A helper character](HELPER-CHARACTER.md):** asking a second character in your town for items.
 - **[For developers](DEVELOPERS.md):** the tests, the preview page, the license.
 - **[Report viewer](report.html):** turns a copied report or log into charts and tables. Download it and open it in your

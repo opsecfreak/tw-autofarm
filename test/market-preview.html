@@ -1,0 +1,91 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>TW Market Helper preview (fake game)</title>
+<style>body{margin:0;height:100vh;font:14px Arial}#map{position:absolute;inset:0;background:repeating-linear-gradient(45deg,#cdb67f 0 40px,#c4ab70 40px 80px)}#note{position:absolute;left:10px;bottom:10px;background:#fffc;padding:6px 10px;border-radius:6px}</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="note">Fake game page for the Market Helper panel. Nothing here talks to The West.</div>
+<script>
+// ?open=1 opens the panel, &tab=<sell|watch|market|hunt|prices|news|settings|log>, &shot=1 hides this note,
+// &me=<name> and &chars=<names> set your character and the list of your characters.
+(function () {
+  const t0 = Date.now();
+  const defs = {};
+  const d = (id, name, extra) => (defs[id] = Object.assign({ item_id: id, name, type: 'yield', price: 0, sell_price: 0 }, extra || {}));
+  d(51001000, "Highlander's chest"); d(51002000, 'Holiday 2022 chest'); d(51004000, "Musical cowgirl's chest"); d(51005000, "Robert Livingston's chest");
+  d(51006000, "J. Dickinson's chest"); d(51007000, "Roger Sherman's chest"); d(51008000, "J. McLaughlin's chest"); d(2101000, 'Grain', { price: 12, sell_price: 5 }); d(51009000, 'White horse', { type: 'animal', level: 5, sell_price: 300 });
+
+  // the bag (for the Sell tab)
+  d(20050000, 'Recipe: Horseshoe', { type: 'recipe', profession_id: 2, sell_price: 40, price: 80 });
+  d(20001000, 'Recipe: Jam', { type: 'recipe', profession_id: 1, sell_price: 12 });
+  d(2102000, 'Berries', { sell_price: 2, price: 5 }); d(2115000, 'Feathers', { sell_price: 30, price: 60 }); d(2104000, 'Union flag', { sell_price: 5, price: 12 });
+  d(2140000, 'Tobacco', { sell_price: 4, price: 9 }); d(2150000, 'Iron', { sell_price: 18, price: 40 });
+  d(3010000, 'Cowboy hat', { type: 'head', level: 10, set: 'set_cowboy', set_name: 'Cowboy set', sell_price: 40, price: 90 });
+  d(3020000, 'Duelist hat', { type: 'head', level: 25, set: 'set_duel', set_name: 'Duelist set', sell_price: 200, price: 450 });
+  d(3030000, 'Old shoes', { type: 'foot', level: 3, sell_price: 3, price: 8 }); d(3031000, 'Good shoes', { type: 'foot', level: 22, sell_price: 50, price: 120 });
+  d(3050000, 'Brittle crossbow', { type: 'right_arm', level: 12, sub_type: 'shot', sell_price: 60, price: 150 });
+  d(20000000, 'Recipe: Berry pie', { type: 'recipe', profession_id: 1, sell_price: 10, resources: [{ item: 2102000, count: 2 }] });
+  d(2160000, 'Health potion', { usetype: 'use', sell_price: 20, price: 50 }); d(2161000, 'Energy drink', { usetype: 'use', sell_price: 15, price: 40 });
+  d(3060000, 'Old rifle', { type: 'right_arm', level: 5, sub_type: 'shot', sell_price: 25, price: 60 }); d(3062000, 'Rusty knife', { type: 'right_arm', level: 4, sub_type: 'hand', sell_price: 6, price: 15 });
+  d(3070000, 'Holiday belt', { type: 'belt', level: 30, set: 'season_set', set_name: 'Season set', sell_price: 4000, price: 8000 }); d(3071000, 'Worn belt', { type: 'belt', level: 2, sell_price: 2, price: 6 });
+  const bag = { 2160000: 9, 2161000: 7, 3060000: 1, 3062000: 1, 3070000: 2, 3071000: 1, 20050000: 1, 20001000: 2, 2102000: 20, 2115000: 13, 2104000: 2, 2140000: 100, 2150000: 9, 3010000: 2, 3020000: 5, 3030000: 1, 3050000: 1, 20000000: 1 };
+  const worn = { foot: 3031000, head: 3020000, right_arm: 3050000, belt: 3071000 };
+  const inv = (id) => ({ obj: defs[id], inv_id: 900 + (id % 1000), getCount: () => bag[id] || 0 });
+  window.Bag = { get items_by_id() { const o = {}; for (const k of Object.keys(bag)) if (bag[k] > 0) o[k] = inv(Number(k)); return o; }, getItemByItemId: (id) => (bag[id] > 0 ? inv(Number(id)) : null), getLastInvId: () => 1 };
+  window.Wear = { get: (slot) => (worn[slot] ? { obj: { item_id: worn[slot] } } : null) };
+  window.west = { item: { Calculator: { getBestSet: () => ({ getItems: () => [3031000] }) } } };
+  window.JobList = { getSortedJobs: () => [{ id: 1, name: 'Picking berries' }], getJobById: (id) => ({ id, name: 'Picking berries', skills: { finger_dexterity: 1 } }) };
+  const P = { id: 9, name: 'Red Rock', x: 1400, y: 900 }, K = { id: 8, name: 'Silver Creek', x: 1450, y: 1000 };
+  const me = new URLSearchParams(location.search).get('me') || 'Rider';
+  const offers = {};
+  const o = (id, itemId, cur, bn, endIn, seller, town, bidder) => (offers[id] = { id, itemId, count: 1, start: 250, current: cur, buyNow: bn, endAt: t0 + endIn, seller, town, bidder });
+  const D = 86400000;
+  o(101, 51004000, 640, 250000, 6 * D + 3e6, 'Sellerman', P, 'Rival');
+  o(102, 51001000, 410, 120000, 6 * D + 3e6, 'Sellerman', P, me);
+  o(103, 51005000, 395, 95000, 6 * D + 3e6, 'Sellerman', P, me);
+  o(104, 51008000, 720, 88000, 6 * D + 4e6, 'Trader Kay', K, 'Rival');
+  o(105, 51006000, 380, 60000, 6 * D + 3e6, 'Sellerman', P, me);
+  o(106, 51002000, 660, 52000, 6 * D + 4e6, 'Trader Kay', K, 'Rival');
+  o(107, 51007000, 405, 58000, 6 * D + 3e6, 'Sellerman', P, me);
+  o(108, 51002000, 330, 49500, 6 * D + 3e6, 'Sellerman', P, me);
+  o(109, 51002000, 0, 900, 2 * D, 'Someone', K, '');
+  const B = { id: 55, name: 'Dusty Gulch', x: 1200, y: 950 };
+  o(110, 51009000, 650, 700, 2 * 3600000 + 6e5, 'Helper', B, me);
+  const raw = (x) => ({ market_offer_id: x.id, item_id: x.itemId, item_count: x.count, auction_price: x.start, current_bid: x.current || null, max_price: x.buyNow, auction_ends_in: Math.round((x.endAt - Date.now()) / 1000), seller_name: x.seller, bidder_name: x.bidder, is_highest_bidder: x.bidder === me, market_town_id: x.town.id, market_town_name: x.town.name, market_town_x: x.town.x, market_town_y: x.town.y, direction: 'SELL' });
+  const later = (cb, v) => setTimeout(() => cb(v), 40);
+  window.Character = { playerId: 4242, name: me, money: 140, deposit: 9800, nuggets: 5, level: 30, professionId: 1, position: { x: 1200, y: 950 }, homeTown: { town_id: 55, x: 1200, y: 950, name: 'Dusty Gulch' } };
+  window.ItemManager = { get: (id) => defs[id] || null };
+  window.GameMap = { calcWayTime: (a, b) => Math.hypot(a.x - b.x, a.y - b.y) * 9.6 };
+  window.UserMessage = function (t) { this.show = () => console.log('message:', t); };
+  const msgs = [{ id: 2, subject: "You were outbid: (1) Boatswain's chest", text: "You were outbid on your offer of $420 for the item (1) Boatswain's chest. The item was sold for $35000.<br>You were paid back $ 0 in cash.<br>$ 420 were credited to your account." },
+    { id: 1, subject: "You were outbid: (1) Musical cowgirl's chest", text: "You were outbid on your offer of $500 for the item (1) Musical cowgirl's chest. The current offer is $640. The item will be on your watch list until the end of the auction.<br>You were paid back $ 0 in cash.<br>$ 500 were credited to your account." }];
+  window.Ajax = {
+    remoteCallMode(win, action, p, cb) { if (win === 'building_quest') return later(cb, { quests: [{ id: 1, requirements: [{ jsInfo: { type: 'inventory_changed', id: 2104000, count: 2 } }] }] }); later(cb, { error: true, msg: 'fake' }); },
+    remoteCall(win, action, p, cb) {
+      if (win === 'crafting') return later(cb, { recipes_content: [{ item_id: 20001000 }, { item_id: 20000000 }] });
+      if (win === 'building_market') {
+        if (action === 'search') { const q = String(p.pattern || '').toLowerCase(); return later(cb, { msg: { search_result: Object.values(offers).filter((x) => defs[x.itemId].name.toLowerCase().includes(q)).map(raw), next: false } }); }
+        if (action === 'fetch_bids') return later(cb, { msg: { search_result: [101, 102, 103, 104, 105, 106, 107, 108, 110].map((id) => raw(offers[id])) } });
+        if (action === 'get_watchlist') return later(cb, { msg: { search_result: [] } });
+        return later(cb, { error: false });
+      }
+      if (win === 'messages') {
+        if (action === 'get_messages') return later(cb, { messages: msgs.map((m) => ({ message_id: m.id, subject: m.subject })) });
+        if (action === 'get_message') return later(cb, { posts: [{ text: msgs.find((m) => m.id === p.tid).text }] });
+      }
+      later(cb, { error: false });
+    },
+  };
+  const q = new URLSearchParams(location.search);
+  if (q.has('shot')) document.getElementById('note').style.display = 'none';
+  const key = 'TWAH:' + location.host + ':4242';
+  const st = { settings: { chars: q.get('chars') || 'Rider, Helper', totalCap: 3000 }, picks: {}, ui: { open: q.has('open'), tab: q.get('tab') || 'sell', q: 'chest', x: 120, y: 20 } };
+  localStorage.setItem(key, JSON.stringify(st));
+})();
+</script>
+<script src="../addons/tw-market-helper.user.js"></script>
+</body>
+</html>

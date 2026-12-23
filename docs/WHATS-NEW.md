@@ -1,4 +1,32 @@
-# What's new in 2.0 to 2.3.0
+# What's new in 2.0 to 2.4.0
+
+**Purchases, market and upgrades (2.4.0)**
+- **Upgrades by itself, for dollars only** (Items tab → **Upgrades**, on by default). When 3 copies of one level are
+  in your bag, it upgrades the piece itself when all of these hold:
+  - the estimated price is at most **$2,000**;
+  - you carry at least **twice the estimate in cash**, so the game takes dollars;
+  - the day's upgrade limit has room.
+
+  It learns the price from one upgrade you do by hand: it records what the game charged. Until then it says the
+  piece is ready and waits. It upgrades one piece at a time, and a minute after each one it checks your nuggets. If
+  they ever went down, automatic upgrades stop for good, and the log says so in red. A worn copy doesn't count: take
+  it off, or it waits for a third copy in the bag.
+- **Upgrade copies from the market.** Copies the home-town shops don't sell are bought on the market, cheapest
+  first, at up to **$1,000** a piece (Items tab → Upgrades). If none is offered, it puts up a buy order at your home
+  market.
+- **Selling more of what you don't need:**
+  - recipes of other professions, and copies of recipes you already know;
+  - a second copy of a set piece that can't be upgraded (one is kept). Upgradeable pieces keep the copies an upgrade
+    needs.
+- **Market listings are auctions:**
+  - bids start at the shop value + $10, so no more "auction price not high enough";
+  - they run **5 days** (Items tab → **Sell what nothing needs**), open to everyone;
+  - your price is still the buy-now price.
+- **"Slept: 0/1" quest steps** no longer "need you". The next sleep runs to the full wake levels, so the step
+  counts.
+- **For selling a full bag yourself,** with filters, prices, and town members or everyone, see the
+  [Market Helper](MARKET-HELPER.md) add-on.
+
 
 **Skill points by goals (2.3.0)**
 - **Gear counts half.** Each skill counts as your own points plus half of what clothes, sets and buffs add (half, since

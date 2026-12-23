@@ -17,6 +17,16 @@ page:
 | `&tab=duels` | shows a tab |
 | `&sec=money` | opens a Settings section |
 
+## The Market Helper add-on
+
+```
+node test/market-helper.test.js
+```
+
+28 tests against a fake game: the bag sorting, prices, mass selling, town-members-only, auctions, the outbid
+telegrams. `test/market-preview.html` shows its panel on a fake game page: `?open=1&tab=sell` (or `watch`, `market`,
+`hunt`, `prices`, `news`, `settings`), `&me=Rider&chars=Rider,Helper`. See [MARKET-HELPER.md](MARKET-HELPER.md).
+
 # License
 
 Free and open source under the [MIT License](../LICENSE): use it, change it and share it, keeping the copyright notice.
@@ -24,7 +34,8 @@ Free and open source under the [MIT License](../LICENSE): use it, change it and 
 # Not built yet
 
 - Moving skill points with the shaman. The Skills tab shows the plan, and you move the points in the game yourself.
-- Town-only market listings.
+- Town-only market listings in AutoFarm. The [Market Helper](MARKET-HELPER.md) add-on lists for town members only.
+  It learns the value from one listing of yours.
 
 ---
 

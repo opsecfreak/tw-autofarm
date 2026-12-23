@@ -7,7 +7,10 @@
 - **Items it never uses:** automation bonuses, premium/VIP items, nuggets, bonds, tickets, reset items and character
   bonuses, whatever their text says.
 - **Your own town and alliance:** never duelled.
-- **Purchases:** never over your limits (Settings → Money).
+- **Purchases:** never over your limits (Settings → Money, Items tab → Upgrades).
+- **Nuggets:** never spent.
+  - It upgrades an item itself only while you carry twice the estimated price in cash, so the game takes dollars.
+  - A minute after each upgrade it checks your nuggets. If they went down, automatic upgrades stop for good.
 - **Other towns' markets:** only offers in a town within 30 min of home (Settings → Money). It walks there to pick
   them up. Everything else is bought at home.
 - **Stopping:** pressing Stop never cancels anything already queued.

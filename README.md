@@ -34,10 +34,15 @@ Pictures for every step: [docs/INSTALL.md](docs/INSTALL.md). Updates come by the
 - **Levels:** when no quest needs anything, it works the jobs with the most XP per energy point.
 - **Looks after itself:** sleeps in your town's hotel when energy or HP runs out, uses energy and health items,
   reloads the page if the game hangs.
-- **Money:** banks in your home town before you carry much, sells what nothing needs.
+- **Money and the market:**
+  - banks in your home town before you carry much;
+  - sells what nothing needs, including other professions' recipes, as 5-day auctions from the shop value + $10;
+  - buys quest items and upgrade copies within your limits.
 - **Clothes and duels:** the best set for each job, the duel set for duels, duels only when the odds are good.
-- **Skills and upgrades:** spends new skill points where you're furthest behind (gear counted half), keeps the copies
-  an item upgrade needs and says when 3 are ready.
+- **Skills and upgrades:**
+  - spends new skill points where you're furthest behind (gear counted half);
+  - keeps the copies an item upgrade needs;
+  - upgrades by itself when 3 are ready, for dollars only, never nuggets.
 - **Shows its work:** a log line for everything, a report since you left, an Advisor tab, a command box.
 
 ## Documentation
@@ -49,7 +54,7 @@ Pictures for every step: [docs/INSTALL.md](docs/INSTALL.md). Updates come by the
 | [Your town](docs/TOWN.md) | What your town needs, banking, the treasury share, a message to share with your town |
 | [The tabs](docs/TABS.md) | Every tab, one by one |
 | [Command card](docs/COMMANDS.md) | Every command for the command box ([page version](docs/command-card.html)) |
-| [What's new](docs/WHATS-NEW.md) | 2.0 to 2.3.0 |
+| [What's new](docs/WHATS-NEW.md) | 2.0 to 2.4.0 |
 | [Safety](docs/SAFETY.md) | What it never does |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | No button, two tabs, not banking and more |
 | [A helper character](docs/HELPER-CHARACTER.md) | Asking a second character in your town for items |

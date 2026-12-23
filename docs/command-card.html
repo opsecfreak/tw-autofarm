@@ -91,7 +91,7 @@
 <div class="wrap">
   <header>
     <h1>AutoFarm Command Card</h1>
-    <p class="sub">Every command TW AutoFarm 2.3.0 takes. Type them in the command box. Tap a command to copy it. Rows marked <span class="tag tg">telegram edition</span> exist only in that edition.</p>
+    <p class="sub">Every command TW AutoFarm 2.4.0 takes. Type them in the command box. Tap a command to copy it. Rows marked <span class="tag tg">telegram edition</span> exist only in that edition.</p>
   </header>
 
   <section aria-labelledby="how">
@@ -142,7 +142,7 @@ sell 10 Feather at 9</pre>
         <tr data-k="start stop on off"><td class="cmd"><button class="chip" data-c="start">start <span class="cp">copy</span></button> <button class="chip" data-c="stop">stop <span class="cp">copy</span></button></td><td>Turns the bot on or off. <span class="tag act">change</span></td></tr>
         <tr data-k="work job focus hours"><td class="cmd"><button class="chip" data-c="work Picking cotton 3h">work Picking cotton 3h <span class="cp">copy</span></button></td><td>That job first for that long (default 2 h, at most 24 h), then back to the normal plan. Part of the name is enough (<code>work picking cot</code>). <span class="tag act">change</span> <span class="tag tg">telegram edition</span></td></tr>
         <tr data-k="work stop end"><td class="cmd"><button class="chip" data-c="work stop">work stop <span class="cp">copy</span></button></td><td>Ends a <code>work</code> command now. <span class="tag act">change</span> <span class="tag tg">telegram edition</span></td></tr>
-        <tr data-k="sell market list money items"><td class="cmd"><button class="chip" data-c="sell 10 Feather at 9">sell 10 Feather at 9 <span class="cp">copy</span></button></td><td>Lists 10 Feathers at $9 each at the home-town market for 2 days, now or next time it's there. Without a price: 90 % of the store's price. Without a count: all it can spare. Its own quests keep what they need. Listed for everyone, not town only. <span class="tag act">change</span> <span class="tag tg">telegram edition</span></td></tr>
+        <tr data-k="sell market list money items"><td class="cmd"><button class="chip" data-c="sell 10 Feather at 9">sell 10 Feather at 9 <span class="cp">copy</span></button></td><td>Lists 10 Feathers at the home-town market, now or next time it's there: an auction from the shop value + $10, with $9 each as the buy-now price, for 5 days (Items → Sell what nothing needs). Without a price: 90 % of the store's price. Without a count: all it can spare. Its own quests keep what they need. Listed for everyone, not town only. <span class="tag act">change</span> <span class="tag tg">telegram edition</span></td></tr>
         <tr data-k="set setting change"><td class="cmd"><button class="chip" data-c="set farmmode xp">set farmmode xp <span class="cp">copy</span></button></td><td>Changes one setting (names below). Money limits can only go down this way. <span class="tag act">change</span></td></tr>
         <tr data-k="skip unskip quest leave out"><td class="cmd"><button class="chip" data-c="skip Grandma">skip Grandma <span class="cp">copy</span></button> <button class="chip" data-c="unskip Grandma">unskip Grandma <span class="cp">copy</span></button></td><td>Leaves out the quests with those words in the title, or takes them back. <span class="tag act">change</span></td></tr>
         <tr data-k="place map spot location"><td class="cmd"><button class="chip" data-c="place Ghost town = 22">place Ghost town = 22 <span class="cp">copy</span></button></td><td>Tells it which minimap spot a quest place is (see <code>places</code>). <code>place Ghost town forget</code> undoes it. <span class="tag act">change</span></td></tr>
@@ -191,7 +191,7 @@ sell 10 Feather at 9</pre>
       <h2 id="tips">Good to know</h2>
       <ul class="tips">
         <li>Telegram edition: a helper only runs telegrams whose subject starts with <code>AF</code> and that its main character wrote. Answers are cut at about 2,000 characters, so ask for <code>log 10</code>, not <code>log 80</code>.</li>
-        <li>Item upgrades are your click (Inventory → Upgrade Items): the game can charge nuggets.</li>
+        <li>Item upgrades: since 2.4.0 the bot does them itself, for dollars only (3 copies in the bag, the price within Items → Upgrades, twice the price in cash). It stops for good if nuggets ever go down. The rest are your click (Inventory → Upgrade Items).</li>
         <li><code>set</code> can only lower money limits. Raise them in Settings → Money on the character itself.</li>
         <li>Dry run (Settings) sends and runs nothing.</li>
       </ul>

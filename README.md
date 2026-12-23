@@ -9,6 +9,9 @@
 > **[➜ Install TW Item Manager](../../raw/item-manager/tw-item-manager.user.js)** · **[Guide: ITEM-MANAGER.md](ITEM-MANAGER.md)** ·
 > [Wiki: Item Manager](../../wiki/Item-Manager)
 >
+> To sell a full bag yourself, with filters, prices, and auctions too, see the newer
+> [TW Market Helper](https://github.com/opsecfreak/tw-autofarm/blob/main/docs/MARKET-HELPER.md) add-on on `main`.
+>
 > Below is the TW AutoFarm README from `main`, kept here unchanged. AutoFarm itself installs from
 > [`main`](https://github.com/opsecfreak/tw-autofarm).
 

@@ -6,6 +6,12 @@ only**. It also finds the best gear you own for duels, construction, travel or a
 
 **[➜ Install TW Item Manager](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/item-manager/tw-item-manager.user.js)**
 
+> **Selling a full bag yourself?** The newer [TW Market Helper](https://github.com/opsecfreak/tw-autofarm/blob/main/docs/MARKET-HELPER.md)
+> add-on (on `main`, in `addons/`) sorts the bag the same way. You pick what goes, with filters for clothes, weapons,
+> potions and more, and it sells it all in one go, for everyone or town members. It also handles auctions and buying.
+> The Item Manager still puts on your best gear. If you run both, the Market Helper can turn the Item Manager's
+> automatic listing off. All add-ons: [addons/README.md](https://github.com/opsecfreak/tw-autofarm/blob/main/addons/README.md).
+
 | | TW AutoFarm (any edition) | TW Item Manager |
 |---|---|---|
 | What it does | Plays your character: quests, jobs, sleep, bank, duels | Sorts your bag, sells spare items to your town, best gear |

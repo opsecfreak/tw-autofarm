@@ -13,6 +13,7 @@
   - A minute after each upgrade it checks your nuggets. If they went down, automatic upgrades stop for good.
 - **Other towns' markets:** only offers in a town within 30 min of home (Settings → Money). It walks there to pick
   them up. Everything else is bought at home.
+- **Quests:** never dropped by itself. **Drop** on the Quests tab asks you first (2.5.0).
 - **Stopping:** pressing Stop never cancels anything already queued.
 
 ---

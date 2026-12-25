@@ -1,4 +1,25 @@
-# What's new in 2.0 to 2.4.0
+# What's new in 2.0 to 2.5.0
+
+**Quests that can't move, Health, and the quest log (2.5.0)**
+- **Event items are left to you.** When the market refuses a buy order with "This item can't be sold" (holiday items
+  like Winter purple scarf), the item counts as an event item from then on. It only comes from the event itself, so
+  the bot no longer looks for it on the market, orders it or tries jobs for it. Its quest says so and waits for you.
+- **Skill points to Health and the jobs your quests need** (jobs & quests first and balanced builds):
+  - **Health:** 30 % of every batch of new points goes to Health, for more HP and fewer jobs skipped as too
+    dangerous.
+  - **Locked quest jobs:** a job a quest needs that you can't do yet counts double. If it's too far to open in one
+    go, it still gets half of the rest of the batch, and the log says how many labor points are left.
+  - **Riding** gets less, since gear lifts it a lot.
+  - **The shaman** never lowers Health.
+- **A locked quest job is tried in your best clothes for it** once. If it opens, the bot does it in those clothes.
+  If not, it tries again in 12 hours.
+- **Arriving somewhere** (your own walk or the bot's): it finds the quest giver of a minimap spot known only by its
+  number too, turns in and accepts what's offered. If your quest log is full, the game refuses new quests, and the
+  log now says so plainly.
+- **Drop** (Quests tab): next to each quest that can't be finished now. It asks first, then cancels that quest in the
+  game so a slot is free. Story quests can usually be taken again from their giver later; event and repeatable
+  quests may not come back.
+
 
 **Purchases, market and upgrades (2.4.0)**
 - **Upgrades by itself, for dollars only** (Items tab → **Upgrades**, on by default). When 3 copies of one level are

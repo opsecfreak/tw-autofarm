@@ -7,6 +7,8 @@
 | The panel is off the screen | Zoom the browser out (Ctrl and −) until you see it, drag its title bar back, then zoom in again (Ctrl and 0). |
 | It stopped doing anything | Look at the top line of the **Status** tab and the end of the **Log**. Most often it's out of energy and sleeping, or waiting for your own tasks. |
 | It isn't banking | See [If it isn't banking](TOWN.md#if-it-isnt-banking). |
+| It doesn't take new quests when it gets somewhere | Your quest log is probably full (30 of 30): the game refuses new quests then, and the log says so. Drop quests that can't be finished (Quests tab → **Drop**). |
+| It builds the town instead of doing quests | Every open quest is waiting on something it can't do: the Quests tab says why for each. Building is the XP it falls back to. Pick unknown places once (Status tab), drop stuck quests, or get the missing items yourself. |
 | "invalid session" in the log | You were logged out, or logged in somewhere else. Log in again in this tab. |
 | Anything else | Send **Copy diagnostics** and **Copy log** (Log tab) to whoever gave you this script. Diagnostics don't contain your password. |
 

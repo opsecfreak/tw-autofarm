@@ -1,6 +1,6 @@
 # TW AutoFarm documentation
 
-The normal edition, for one character, version 2.4.0.
+The normal edition, for one character, version 2.5.0.
 **[➜ Install](https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js)** ·
 [Latest release](https://github.com/opsecfreak/tw-autofarm/releases/latest)
 
@@ -18,8 +18,8 @@ The normal edition, for one character, version 2.4.0.
   Settings, Log.
 - **[Command card](COMMANDS.md):** every command for the command box, the `set` names and good combinations. There's
   also a [page version](command-card.html) with copy buttons: download it and open it in your browser.
-- **[What's new](WHATS-NEW.md):** 2.0 to 2.4.0 (upgrades by itself for dollars, upgrade copies from the market,
-  recipe selling, 5-day auctions, skill points by goals, quests and duels).
+- **[What's new](WHATS-NEW.md):** 2.0 to 2.5.0 (event items left to you, skill points to Health and quest jobs, Drop
+  for stuck quests, upgrades by itself for dollars, the market, skill points by goals).
 
 ## When something's off
 

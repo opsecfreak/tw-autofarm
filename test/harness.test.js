@@ -3440,7 +3440,9 @@ test('balanced build (the default): points spread over duel skills, the best XP 
       gotA[a] = (gotA[a] || 0) + lv.attrs[a];
     }
   }
-  assert.ok(Object.keys(got).length >= 6 && Math.max.apply(null, Object.values(got)) <= 9, 'spread over ten levels: ' + JSON.stringify(got) + ' ' + JSON.stringify(gotA));
+  // v2.5.0: Health takes its 30% share of every level; the other skills still spread
+  const others = Object.keys(got).filter((k) => k !== 'health').map((k) => got[k]);
+  assert.ok(Object.keys(got).length >= 6 && Math.max.apply(null, others) <= 9 && got.health <= 12, 'spread over ten levels: ' + JSON.stringify(got) + ' ' + JSON.stringify(gotA));
   const mix = T._.balancedWeights();
   assert.ok(mix.health > 0 && mix.aim > 0 && mix.punch > 0, JSON.stringify(mix));
 });
@@ -4374,6 +4376,116 @@ test('v2.4.0 a quest step "Slept: 0/1" is not left to you: the next sleep runs t
   assert.equal(w.e, T.state.settings.wakeEnergyPct);
 });
 
+
+// ---------------------------------------------------------------- v2.5.0: event items, Health and quest jobs, arriving, Drop
+test('v2.5.0 event items: a buy order the market refuses ("This item can\'t be sold") marks it; never ordered or on the shopping list again', async () => {
+  const { g, T } = boot((g) => {
+    g.quests = [{ id: 901, title: 'Christmas is coming (Holiday story)', accepted: true, finishable: false, requirements: [req('Union flag 0/5', 'inventory_changed', 2104000, 5)] }];
+  });
+  const orig = g.Ajax.remoteCall;
+  g.Ajax.remoteCall = function (win, action, params, cb) {
+    if (win === 'building_market' && action === 'putup') {
+      g.calls.push(['call', win, action, params]);
+      return cb({ error: true, msg: "This item can't be sold." });
+    }
+    return orig.apply(this, arguments);
+  };
+  await T._.loadQuests(true);
+  assert.ok(T._.questBuyList().some((e) => e.base === 2104), 'on the shopping list first');
+  assert.equal(await T._.placeBuyOrder({ base: 2104, itemId: 2104000, need: 5, quests: ['Christmas is coming (Holiday story)'] }, { id: HOME.town_id, name: HOME.name }), false);
+  assert.equal(T._.eventItem(2104000), true);
+  assert.match(logText(T), /Union flag can't be traded on the market: an event item\. It only comes from the event itself/);
+  assert.ok(!T._.questBuyList().some((e) => e.base === 2104), 'off the shopping list');
+});
+
+test('v2.5.0 skills: 30% of new points to Health (jobs build); a quest job too far to open gets half the rest; the shaman never lowers Health', async () => {
+  const { T } = boot(
+    reskillGame((g) => {
+      g.quests = [{ id: 950, title: 'The big job (Test)', accepted: true, finishable: false, requirements: [req('Bank robbery (30 minutes)', 'task-finish-job', 6, 1800)] }];
+    })
+  );
+  T._.setDuelRisk('balanced');
+  T.state.settings.skillFocus = 'jobs';
+  await T._.loadJobs();
+  await T._.loadQuests(true);
+  await T._.loadSkillOverview(true);
+  const p = T._.skillPlanFor(0, 10);
+  const notes = p.notes.join(' | ');
+  assert.match(notes, /3 to Health \(30% of new points\)/);
+  assert.match(notes, /4 towards Bank robbery \(quest "The big job \(Test\)"\): \d+ labor points to go/);
+  assert.ok(p.skills.health >= 3, JSON.stringify(p.skills));
+  assert.equal(Object.values(p.skills).reduce((a, b) => a + b, 0), 10);
+  assert.ok(T._.shiftProtected('jobs').has('health'), 'never lowered at the shaman');
+  const w = T._.jobsWeights();
+  assert.ok(w.health > 0.12 && w.ride < 0.06, JSON.stringify(w));
+  T.state.settings.skillFocus = 'xp'; // the XP focus is left as it was
+  assert.doesNotMatch(T._.skillPlanFor(0, 10).notes.join(' '), /to Health \(/);
+});
+
+test('v2.5.0 arriving: the giver of a minimap spot known by number (tw-db key); a full quest log is said plainly', async () => {
+  const { g, T } = boot((g) => {
+    g.employers.indianvillage = [{ id: 961, title: 'Peace pipe (Test)', accepted: false }];
+  });
+  T.state.locInfo = { 2: { x: 1100, y: 1000, name: "Waupee's Indian village", bad: true, ekey: 'indianvillage' } };
+  T.caches.map = { at: Date.now(), groups: {}, towns: {}, questLocs: { 2: [[1100, 1000]] } };
+  g.Character.position = { x: 1100, y: 1000 };
+  assert.ok(T._.giversHere().some((x) => x.key === 'indianvillage'), JSON.stringify(T._.giversHere()));
+  g.quests = Array.from({ length: 30 }, (_, i) => ({ id: 2000 + i, title: 'Q' + i + ' (Test)', accepted: true, finishable: false, requirements: [] }));
+  await T._.loadQuests(true);
+  await T._.atGiver({ key: 'indianvillage', x: 1100, y: 1000, name: "Waupee's Indian village" }, true);
+  assert.equal(g.calls.filter((c) => c[2] === 'accept_quest').length, 0);
+  assert.match(logText(T), /1 quest offered at Waupee's Indian village not taken: your quest log is full \(30\/30\): "Peace pipe \(Test\)"\. Drop quests/);
+  // with room, it is accepted
+  g.quests = [];
+  await T._.loadQuests(true);
+  T.state.atGiverDone = {};
+  await T._.atGiver({ key: 'indianvillage', x: 1100, y: 1000, name: "Waupee's Indian village" }, true);
+  assert.deepEqual(g.calls.filter((c) => c[2] === 'accept_quest').map((c) => c[3].quest_id), [961]);
+});
+
+test('v2.5.0 Drop: a quest you drop is cancelled in the game and the quest log read again', async () => {
+  const { g, T } = boot((g) => (g.quests = QUESTS.slice()));
+  const orig = g.Ajax.remoteCall;
+  g.Ajax.remoteCall = function (win, action, params, cb) {
+    if (win === 'quest' && action === 'cancel_quest') {
+      g.calls.push(['call', win, action, params]);
+      g.quests = g.quests.filter((x) => x.id !== params.quest_id);
+      return cb({ error: false });
+    }
+    return orig.apply(this, arguments);
+  };
+  await T._.loadQuests(true);
+  assert.equal(await T._.dropQuest(2), true);
+  assert.deepEqual(g.calls.find((c) => c[2] === 'cancel_quest')[3], { quest_id: 2 });
+  assert.match(logText(T), /Dropped the quest "Union flag \(Henry's Birthday\)" \(your choice\): one quest log slot free/);
+  assert.ok(!T.caches.quests.list.some((x) => x.id === 2));
+});
+
+test('v2.5.0 a quest job that looks locked is tried in your best clothes for it: it opens, so it counts as doable', async () => {
+  const { g, T } = boot((g) => {
+    g.quests = [{ id: 970, title: 'Fort duty (Test)', accepted: true, finishable: false, requirements: [req('Guarding the fort (30 minutes)', 'task-finish-job', 5, 1800)] }];
+    g.jsp = { 5: 2 }; // malus 5: -3 labor points (4 short of the 1 it needs) in what you wear
+    g.itemDefs[3002000] = { item_id: 3002000, name: 'Fort hat', type: 'head' };
+    g.bag[3002000] = 1;
+    g.bestSet[5] = [3002000];
+    const carry = g.Wear.carry;
+    g.Wear.carry = function (bi) {
+      carry.apply(this, arguments);
+      g.jsp = { 5: 12 }; // the hat adds labor points
+    };
+  });
+  T.state.settings.autoEquip = true;
+  await T._.loadJobs(true);
+  await T._.loadQuests(true);
+  assert.equal(T.caches.jobs.byId[5].doable, false);
+  assert.equal(await T._.tryGearUnlock([]), true);
+  assert.match(logText(T), /Guarding the fort opens in your best clothes for it \(it was 4 labor points short in what you wore\)/);
+  g.jsp = { 5: 2 }; // back in other clothes: still counted as doable (its clothes go on before each run)
+  await T._.loadJobs(true);
+  assert.equal(T.caches.jobs.byId[5].doable, true);
+  assert.equal(await T._.tryGearUnlock([]), false, 'not again within 10 minutes');
+});
+
 (async () => {
   let failed = 0;
   for (const t of tests) {
@@ -4575,7 +4687,7 @@ test('v2.0.6 jobs build: job skills first, then health, riding, duels last; new 
   await T._.loadSkillOverview(true);
   const w = T._.jobsWeights();
   for (const k of ['endurance', 'animal', 'repair', 'swim', 'aim', 'hide']) assert.ok(w[k] > 0, 'job skill ' + k + ': ' + JSON.stringify(w));
-  assert.ok(w.ride > 0.09 && w.health > 0, 'riding and health: ' + JSON.stringify(w));
+  assert.ok(w.ride > 0 && w.health > 0.12, 'riding and health (v2.5.0: more health, less riding): ' + JSON.stringify(w));
   assert.ok(w.endurance > w.punch, 'a skill of two good jobs counts more than a duel-only skill');
   assert.ok(!w.trade, 'Bank robbery is ~890 labor points away: its skill gets nothing: ' + JSON.stringify(w));
   g.jsp = { 4: -3 }; // Gold prospecting (the best XP) 3 labor points short: worth opening, its skills count double

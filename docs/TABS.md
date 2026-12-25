@@ -85,6 +85,8 @@ The win chance learns from your own results, so it gets more accurate the more y
   - **duel**, **XP jobs** or **construction**: pick one yourself.
 - **Where new points go** (balanced and jobs builds, 2.3.0): each skill with your points, what gear adds, its share,
   and how far below it is. Points go to what's furthest below. Gear counts half, so a skill your gear lifts gets fewer.
+- **Health and quest jobs** (2.5.0): 30 % of every batch goes to Health. A job a quest needs that you can't do yet
+  gets half of the rest, towards it, and it is tried once in your best clothes first. The shaman never lowers Health.
 - **Attributes and skills**: your current numbers, with your duel skills marked.
 - **Shaman: move points already spent**: the in-game shaman lets you take back skill points for dollars. The tab
   works out how many points you put into a skill yourself, and where they would go in your build.
@@ -104,7 +106,12 @@ Your open quests, what each one still needs, and how the bot plans to get it:
 - or the shop or market that sells it;
 - or "do this one yourself" (fort battles, for example).
 
-Quests are turned in automatically once they're finished, and new saloon quests and follow-ups are accepted.
+Quests are turned in automatically once they're finished, and new saloon quests and follow-ups are accepted. When you
+arrive at a quest giver, by your own walk or the bot's, it turns in and accepts what is offered there.
+
+A quest that can't be finished now says why (an event item, a place nobody knows, an earlier part given somewhere
+unknown, labor points). Next to it, **Drop** cancels it in the game after asking you, so one quest log slot is free
+(2.5.0). With a full quest log (30 of 30) the game takes no new quests.
 
 # Farm
 

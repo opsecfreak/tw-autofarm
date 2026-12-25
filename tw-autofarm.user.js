@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TW AutoFarm - quest items, XP grind, task chain
 // @namespace    twaf.local
-// @version      2.4.0
+// @version      2.5.0
 // @homepage     https://github.com/opsecfreak/tw-autofarm
 // @supportURL   https://github.com/opsecfreak/tw-autofarm/issues
 // @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/main/tw-autofarm.user.js
@@ -31,7 +31,7 @@
   'use strict';
   const TEST = !!window.__TWAF_TEST__;
   if (window.TWAF && window.TWAF.version && !TEST) return; // already running in this page
-  const VERSION = '2.4.0';
+  const VERSION = '2.5.0';
 
   // ---------------------------------------------------------------- constants & defaults
   const DUR_KEYS = ['short', 'middle', 'long']; // 15 s, 10 min, 1 h
@@ -62,6 +62,8 @@
     acquireRepeatable: false, // ...including "Repeatable quests" (v2.1.3: off, you asked)
     workRepeatable: false, // v2.1.3: work on accepted "Repeatable quests" (off: energy goes to the other quests; finished ones are still turned in)
     blockedQuestValue: 0.15, // v2.1.3: a quest that can't be finished now (an item no job drops and no market sells within your limit, a fort battle, a place nobody knows) counts this much
+    skillHealthPct: 30, // v2.5.0: of each batch of new skill points, this % goes to Health (more HP: fewer jobs skipped as too dangerous)
+    gearUnlockTry: true, // v2.5.0: a job a quest needs that looks locked is tried once in your best clothes for it (labor points from gear)
     dropCheckMs: 2500, // v2.1.3: after queueing a task, wait this long and check the game kept it (it can drop a task a moment later)
     craftWhenIdle: true, // v2.1.4: quests all waiting: farm materials for the recipes that still raise your profession skill (crafted as they come) before the plain XP grind
     levelProfile: 'auto', // v2.1.5: 'auto' (a new install picks by level, and moves to 40+ at level 40), 'starter' (under level 40), 'veteran' (level 40 and up)
@@ -860,6 +862,11 @@
     }
     C.jobs = { at: now(), byId };
     C.motRuns = {};
+    // v2.5.0: jobs that opened in your best clothes for them (tryGearUnlock) count as doable: those clothes go on first
+    for (const id of Object.keys(state.gearOpens || {})) {
+      const j = byId[id];
+      if (j && !j.doable && now() - state.gearOpens[id] < 3 * 86400000) Object.assign(j, { doable: true, gearOnly: true });
+    }
     return C.jobs;
   }
 
@@ -1362,6 +1369,11 @@
     return ((quests || (C.quests && C.quests.list)) || []).find((x) => x.id !== quest.id && seriesOf(x.title) === sr && !state.excludedQuests[x.id] && !x.repeatable) || null;
   }
   // v2.1.4: listed on a market or sold in a shop (even over your limit or too far): a market item, not a quest-only one.
+  // v2.5.0: an event or quest-only item (holiday items): the market refused a buy order for it ("This item can't be
+  // sold"). It comes from the event itself, so it is never looked for on the market, ordered or farmed again.
+  function eventItem(base) {
+    return !!(state.eventItems && state.eventItems[baseId(base)]);
+  }
   function onMarketItem(base) {
     const w = state.wanted && state.wanted[base];
     return !!(w && (w.market || w.home || w.near || w.shop || Number(w.offers) > 0));
@@ -1394,6 +1406,10 @@
         if (r.kind === 'item') {
           const base = baseId(r.itemId);
           if (G.bagCount(r.itemId) >= (r.count || 1)) continue;
+          if (eventItem(base)) {
+            why = 'event item: ' + G.itemName(r.itemId) + ' only comes from the event itself (it can\'t be bought or farmed)';
+            continue;
+          }
           if (!itemWay(base, needs.find((x) => x.base === base))) {
             const src = onMarketItem(base) ? null : seriesSource(quest, quests);
             if (src) {
@@ -1599,6 +1615,10 @@
         continue;
       }
       let fb = fallbackJobs(e.base, mode);
+      if (!fb.length && eventItem(e.base)) {
+        logOnce('nosrc' + e.base, e.name + ' (for ' + e.quests.map((x) => '"' + x.title + '"').join(', ') + ') is an event item: it only comes from the event itself, not from jobs or the market. That quest waits for you.', 'warn');
+        continue;
+      }
       // v2.1.3: no job lists it, but a quest of the same series is open: it comes from there (that quest goes first),
       // no guessing at jobs ("Letter from Grandma": Waupee / "The coats", not Serving in the army).
       const fromQuest = !fb.length && !onMarketItem(e.base) && e.quests.some((x) => !blocked.has(x.id)) ? e.quests.map((x) => seriesSource(x, quests)).find(Boolean) : null;
@@ -2162,8 +2182,13 @@
         if (isUnknownEmployer(r)) (state.badEmployers || (state.badEmployers = {}))[g.key] = now();
       }
       let room = C.quests ? (Number(C.quests.capacity) || 30) - C.quests.list.length + changed : 30;
+      const fullSkip = []; // v2.5.0: offered here, but the quest log is full
       for (const raw of (r && !r.error && r.employer && r.employer.open) || []) {
-        if (raw.accepted || raw.acceptable === false || room <= 0) continue;
+        if (raw.accepted || raw.acceptable === false) continue;
+        if (room <= 0) {
+          fullSkip.push(strip(raw.title));
+          continue;
+        }
         if (!s.acquireRepeatable && /repeatable/i.test(strip(raw.groupTitle || '')) && !g.visit) continue;
         const title = strip(raw.title);
         let a2;
@@ -2182,6 +2207,7 @@
         noteAccepted(title, name);
         log('Accepted new quest "' + title + '" from ' + name + '.', 'good');
       }
+      if (fullSkip.length) log(fullSkip.length + ' quest' + (fullSkip.length > 1 ? 's' : '') + ' offered at ' + name + ' not taken: your quest log is full (' + ((C.quests && C.quests.list.length) || '?') + '/' + ((C.quests && C.quests.capacity) || 30) + '): ' + fullSkip.slice(0, 5).map((x) => '"' + x + '"').join(', ') + '. Drop quests that can\'t be finished (Quests tab → Drop) to make room.', 'warn');
     }
     if (state.visits && state.visits[g.key]) {
       delete state.visits[g.key];
@@ -2201,6 +2227,58 @@
     }
     if ((changed || got) && !deferReload) reloadPage('refresh the quest log and bag after visiting ' + name);
     return changed + got > 0;
+  }
+
+  // v2.5.0: a job a quest needs that looks locked (labor points short in what you wear): put on your best clothes for it
+  // and read the job list again. Opens: the bot does it in those clothes. Still short: the skill points go towards it,
+  // and it is tried again in 12 hours.
+  async function tryGearUnlock(q) {
+    const s = S();
+    if (!s.gearUnlockTry || !s.autoEquip || s.dryRun || (q && q.length) || !C.jobs) return false;
+    if (now() - (C.gearTryAt || 0) < 10 * 60000) return false;
+    if (!state.gearTried || typeof state.gearTried !== 'object') state.gearTried = {};
+    const cand = blockedJobs().find((b) => /quest "|for "/.test(b.why) && now() - (Number(state.gearTried[b.job.id]) || 0) > 12 * 3600000);
+    if (!cand) return false;
+    C.gearTryAt = now();
+    state.gearTried[cand.job.id] = now();
+    const before = Number(cand.job.lp) || 0;
+    await dressFor(cand.job.id);
+    try {
+      await loadJobs(true);
+    } catch (e) {
+      return false;
+    }
+    const j = C.jobs.byId[cand.job.id];
+    if (j && j.doable && !j.gearOnly) {
+      (state.gearOpens || (state.gearOpens = {}))[j.id] = now();
+      log(j.name + ' opens in your best clothes for it (it was ' + Math.max(1, 1 - Math.round(before)) + ' labor points short in what you wore): the bot does it in those clothes (' + cand.why + ').', 'good');
+    } else logOnce('geartry' + cand.job.id, cand.job.name + ' stays locked even in your best clothes for it (' + Math.max(1, 1 - Math.round(j ? Number(j.lp) || 0 : before)) + ' labor points short): new skill points go towards it (' + cand.why + ').');
+    save();
+    return true;
+  }
+  // v2.5.0: drops a quest (Quests tab → Drop, your choice): it leaves the quest log, one slot free for new quests.
+  async function dropQuest(id) {
+    const qq = C.quests && C.quests.list.find((x) => x.id === Number(id));
+    let r;
+    try {
+      r = await ajax('call', 'quest', 'cancel_quest', { quest_id: Number(id) });
+    } catch (e) {
+      r = { error: true, msg: e.message };
+    }
+    if (!r || r.error) {
+      log('Could not drop "' + (qq ? qq.title : id) + '": ' + errText(r), 'warn');
+      return false;
+    }
+    log('Dropped the quest "' + (qq ? qq.title : id) + '" (your choice): one quest log slot free.', 'good');
+    delete state.excludedQuests[id];
+    if (C.quests) C.quests.at = 0;
+    try {
+      await loadQuests(true);
+    } catch (e) {
+      /* read again on the next check */
+    }
+    save();
+    return true;
   }
 
   // "Go to X" / a quest to accept in person: the bot walked there.
@@ -2226,7 +2304,14 @@
     const ql = (C.map && C.map.questLocs) || {};
     for (const k of Object.keys(ql)) {
       const pts = Array.isArray(ql[k]) ? ql[k] : [];
-      if (!/^\d+$/.test(k) && pts.some((pt) => Array.isArray(pt) && Number(pt[0]) === p.x && Number(pt[1]) === p.y)) add(k, k);
+      if (!pts.some((pt) => Array.isArray(pt) && Number(pt[0]) === p.x && Number(pt[1]) === p.y)) continue;
+      if (!/^\d+$/.test(k)) add(k, k);
+      else {
+        // v2.5.0: a minimap spot known by its number: its giver's key from the place's name (tw-db), when known
+        const li = (state.locInfo || {})[k] || {};
+        const ek = walkKey(k, li.name || '');
+        if (ek && ek !== k) add(ek, strip(li.name || ek));
+      }
     }
     return out;
   }
@@ -4178,7 +4263,18 @@
     else if (focus === 'balanced' && freeA > 0) Object.assign(attrs, balancedAttrs(freeA));
     else if (freeA > 0) attrs[aTarget] = freeA;
     let leftS = freeS;
+    // v2.5.0: a share of every batch to Health (you: "skills need to go to health"): more HP, fewer jobs too dangerous
+    const hPct = Math.max(0, Math.min(100, Number(s.skillHealthPct) || 0));
+    if (leftS > 0 && hPct > 0 && (focus === 'jobs' || focus === 'balanced')) {
+      const hp = Math.min(leftS, Math.round((leftS * hPct) / 100));
+      if (hp > 0) {
+        skills.health = (skills.health || 0) + hp;
+        leftS -= hp;
+        notes.push(hp + ' to Health (' + hPct + '% of new points)');
+      }
+    }
     const maxUnlock = Math.max(0, Number(s.skillUnlockMax) || 0);
+    let towards = null; // v2.5.0: the quest job too far to open in one go
     for (const b of blockedJobs()) {
       if (leftS <= 0 || !maxUnlock) break;
       const def = G.jobDef(b.job.id);
@@ -4193,10 +4289,27 @@
       const best = Object.keys(w).filter((k) => SKILL_ATTR[k]).sort((x, y) => Number(w[y]) - Number(w[x]))[0];
       if (!best) continue;
       const pts = Math.ceil(short / Math.max(1, Number(w[best]) || 1));
-      if (pts > Math.min(leftS, maxUnlock)) continue;
+      if (pts > Math.min(leftS, maxUnlock)) {
+        if (!towards && /quest "|for "/.test(b.why)) towards = { b, best, short, w };
+        continue;
+      }
       skills[best] = (skills[best] || 0) + pts;
       leftS -= pts;
       notes.push(pts + ' to ' + SKILL_NAME[best] + ' to open ' + b.job.name + ' (' + b.why + ')');
+    }
+    // v2.5.0: a quest job too far to open in one go still gets half the batch, towards it (you: "labor points, since I
+    // need to get more jobs"), spread over its skills by their weight
+    if (leftS > 0 && towards && maxUnlock && focus !== 'build' && focus !== 'duel') {
+      const n = Math.ceil(leftS / 2);
+      const ks = Object.keys(towards.w).filter((k) => SKILL_ATTR[k]).sort((x, y) => Number(towards.w[y]) - Number(towards.w[x]));
+      let lp = 0;
+      for (let i = 0; i < n; i++) {
+        const k = ks[i % Math.min(2, ks.length)];
+        skills[k] = (skills[k] || 0) + 1;
+        lp += Number(towards.w[k]) || 1;
+      }
+      leftS -= n;
+      notes.push(n + ' towards ' + towards.b.job.name + ' (' + towards.b.why + '): ' + Math.max(0, Math.ceil(towards.short - lp)) + ' labor points to go');
     }
     if (leftS > 0 && xpT) {
       skills[xpT.skill] = (skills[xpT.skill] || 0) + leftS;
@@ -4539,6 +4652,7 @@
       for (const r of quest.reqs) {
         if (!r.itemId || (r.kind !== 'item' && r.kind !== 'wear') || r.solved) continue;
         const base = baseId(r.itemId);
+        if (eventItem(base)) continue; // v2.5.0: an event item: the market can't trade it
         const need = r.kind === 'wear' ? 1 : r.count || 1;
         // v2.1.4: bought and waiting at another town's market counts as had (live: Cigars bought for $1,500, then again
         // for $3,000 before the first one was picked up, and a third planned at $9,900).
@@ -4662,6 +4776,12 @@
       r = { error: true, msg: err.message };
     }
     state.buyOrders[e.base] = { at: now(), price: unit * count, ok: !(r && r.error) };
+    if (r && r.error && /can.?t be sold|cannot be sold|not be sold|not tradeable|not tradable/i.test(errText(r))) {
+      (state.eventItems || (state.eventItems = {}))[e.base] = now();
+      log(G.itemName(e.itemId) + " can't be traded on the market: an event item. It only comes from the event itself (its tasks, boxes or quest line), so the bot no longer looks for it on the market or orders it. The quest that needs it waits for you.", 'warn');
+      save();
+      return false;
+    }
     if (!r || r.error) {
       logOnce('order' + e.base, 'Could not place a buy order for ' + G.itemName(e.itemId) + ': ' + errText(r), 'warn');
       return false;
@@ -7823,7 +7943,7 @@
   // toughness, reflex (15 %: less HP lost at work, less sleeping); riding (10 %: the long quest walks); duel skills
   // last (15 %). No fort battle skills. No skill raises energy itself (a job costs the same energy whatever your
   // skills): the build gets more out of each energy point by opening better jobs and adding labor points to them.
-  const JOBS_MIX = { work: 0.6, survive: 0.15, ride: 0.1, duel: 0.15 };
+  const JOBS_MIX = { work: 0.6, survive: 0.25, ride: 0.03, duel: 0.12 }; // v2.5.0: more health, less riding (gear lifts riding a lot)
   function jobsWorkWeights() {
     const out = {};
     if (!C.jobs) return out;
@@ -7845,8 +7965,12 @@
       for (const q of C.quests.list) {
         if (state.excludedQuests[q.id]) continue;
         for (const r of q.reqs) {
-          if (r.kind === 'job' && r.jobId && !r.solved) add(C.jobs.byId[r.jobId], 1.5);
-          if (r.kind === 'item' && r.itemId && G.bagCount(r.itemId) < (r.count || 1)) add(src(baseId(r.itemId)), 1.5);
+          // v2.5.0: a quest job you can't do yet counts double (labor points to open it)
+          if (r.kind === 'job' && r.jobId && !r.solved) add(C.jobs.byId[r.jobId], C.jobs.byId[r.jobId] && !C.jobs.byId[r.jobId].doable ? 3 : 1.5);
+          if (r.kind === 'item' && r.itemId && G.bagCount(r.itemId) < (r.count || 1) && !eventItem(baseId(r.itemId))) {
+            const sj = src(baseId(r.itemId));
+            add(sj, sj && !sj.doable ? 3 : 1.5);
+          }
         }
       }
     }
@@ -8085,6 +8209,7 @@
   // over their share can move too.
   function shiftProtected(build) {
     const out = new Set();
+    out.add('health'); // v2.5.0: Health is never lowered (more HP, safer jobs)
     if (!noDuels() && (build || skillFocusNow()) !== 'jobs') for (const k of Object.keys(duelWeights())) if (SKILL_ATTR[k]) out.add(k);
     if (isHelperChar() && S().buildTown) out.add('build');
     return out;
@@ -9941,6 +10066,7 @@
     await maybeSkills();
     await armRestructure(); // v2.1.1
     await maybeShift();
+    await tryGearUnlock(q0); // v2.5.0
     await collectLoginBonus();
     await maybeUseItems();
     await maybeUseHelpers(q0);
@@ -10989,7 +11115,7 @@
           : q.repeatable && !S().workRepeatable
             ? '<span class="muted">repeatable: off (Settings → Quests)</span>'
             : blockedWhy
-              ? '<span style="color:#a3261b" title="Its other steps wait; the energy goes to quests that can be finished">can\'t finish now: ' + esc(blockedWhy) + '</span>'
+              ? '<span style="color:#a3261b" title="Its other steps wait; the energy goes to quests that can be finished">can\'t finish now: ' + esc(blockedWhy) + '</span> <button data-a="qdrop" data-qid="' + q.id + '" title="Cancel this quest in the game: one quest log slot free for new quests">Drop</button>'
               : left.length === 1
                 ? '<b style="color:#9a5b00">1 thing left</b>'
                 : '';
@@ -12026,7 +12152,11 @@
         } else ch.push(obj);
         log('Added objective: ' + describe(obj));
       } else if (a === 'loadq') UI.loadQuestTab(true);
-      else if (a === 'qup' || a === 'qdown') {
+      else if (a === 'qdrop') {
+        const id = Number(t.dataset.qid);
+        const qq = C.quests && C.quests.list.find((x) => x.id === id);
+        if (qq && confirm('Drop the quest "' + qq.title + '" in the game?\n\nIt leaves your quest log, so one slot is free for new quests. Story quests can usually be taken again from their giver later; event and repeatable quests may not come back.')) dropQuest(id).then(() => UI.renderQuests());
+      } else if (a === 'qup' || a === 'qdown') {
         const ids = orderedQuests().map((x) => x.id);
         const k = ids.indexOf(Number(t.dataset.qid));
         const j = a === 'qup' ? k - 1 : k + 1;
@@ -12687,7 +12817,7 @@
     stop: () => setRunning(false),
     cmd: (t) => runCommand(t), // v2.1.4: the command box
     // exposed for the test harness
-    _: { maybeUpgradeAuto, upCostRatio, upNuggetCheck, recipeSellCandidates, upAutoText, goalPoints, goalAttrs, skillHave, skillGapRows, skillsText, skillOvFrom, upgradeTargets, upgradeable, upCopies, upSpare, maybeUpgradeBuy, upgradesText, watchUpgrade, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
+    _: { eventItem, tryGearUnlock, dropQuest, giversHere, atGiver, skillPlanFor, shiftProtected, placeBuyOrder, questBuyList, jobsWeights, maybeUpgradeAuto, upCostRatio, upNuggetCheck, recipeSellCandidates, upAutoText, goalPoints, goalAttrs, skillHave, skillGapRows, skillsText, skillOvFrom, upgradeTargets, upgradeable, upCopies, upSpare, maybeUpgradeBuy, upgradesText, watchUpgrade, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
       mixCrafting, dressForQueue, tripStep, tripPlaces, awayBankStop, maybeDepositAway, levelStart, levelLine, maybeUseItems, wearQuestItems, craftBlockers, fastestAnimal, parseStep, timeRuns, stepPlan, loadBuild, planBuild, feederRecipes, planAhead, giversHere, arriveHere, atGiver, maybeDuelNpc, parseSkills, setWear, unusedClothes, materialNeeds, planMaterials, wayStop, sellCandidates, maybeSell, maybeCraft, loadCraft, craftTargets, craftFocus, trackQueue, trackBag, reportSections, reportText, newReport, acquireQuests, visitGiver, dressFor, dressDefault, dressForTask, taskStarted, helperKeepsQuests, seedStock, questReserve, localDate, renderItemsHtml: () => UI.renderItems,
         setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, adviceOptions, adviceMeasured, adviceVerdict, recipeEconomics, oppRecord, oppBounty, questRewardXp, questRecipeFor, resolveSpot, itemNeeds, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea,
         noDuels, keyJobs, hpPerPoint, unlockGoals, pointText, skillGoals, placedPoints, shiftWeights, shiftPlan, shamanFromCode, shamanTpl, shamanPayload, watchShaman, learnShaman, queueShift, maybeShift, runShift, shiftTargets, gearSellCandidates, gearForShop, gearInUse, sellOnMarket, isHelperChar,

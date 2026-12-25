@@ -1,6 +1,6 @@
 # Command card
 
-Every command TW AutoFarm 2.4.0 takes. Type them in the command box: AutoFarm panel → **Status** tab → **Commands**,
+Every command TW AutoFarm 2.5.0 takes. Type them in the command box: AutoFarm panel → **Status** tab → **Commands**,
 one command, then Enter. `help` lists them in the game too.
 
 There's also a page version with copy buttons and a filter: download

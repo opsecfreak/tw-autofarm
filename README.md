@@ -30,7 +30,8 @@ Pictures for every step: [docs/INSTALL.md](docs/INSTALL.md). Updates come by the
 ## What it does
 
 - **Quests:** farms the items each quest needs at the best job, buys the ones no job gives (within your limits),
-  turns quests in and takes the follow-ups. Quests that can't be finished right now wait.
+  turns quests in and takes the follow-ups. Quests that can't be finished right now wait, and say why. Event items
+  are left to you, and **Drop** frees a slot in a full quest log.
 - **Levels:** when no quest needs anything, it works the jobs with the most XP per energy point.
 - **Looks after itself:** sleeps in your town's hotel when energy or HP runs out, uses energy and health items,
   reloads the page if the game hangs.
@@ -54,7 +55,7 @@ Pictures for every step: [docs/INSTALL.md](docs/INSTALL.md). Updates come by the
 | [Your town](docs/TOWN.md) | What your town needs, banking, the treasury share, a message to share with your town |
 | [The tabs](docs/TABS.md) | Every tab, one by one |
 | [Command card](docs/COMMANDS.md) | Every command for the command box ([page version](docs/command-card.html)) |
-| [What's new](docs/WHATS-NEW.md) | 2.0 to 2.4.0 |
+| [What's new](docs/WHATS-NEW.md) | 2.0 to 2.5.0 |
 | [Safety](docs/SAFETY.md) | What it never does |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | No button, two tabs, not banking and more |
 | [A helper character](docs/HELPER-CHARACTER.md) | Asking a second character in your town for items |

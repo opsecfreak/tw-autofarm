@@ -1,4 +1,23 @@
-# What's new in 2.0 to 2.5.0
+# What's new in 2.0 to 2.5.1
+
+**Jobs keep going (2.5.1)**
+- **Skill shifts the bot plans never hold up work.** Before, a shift it planned let the queue run empty for the
+  shaman: no new tasks for up to 3 hours, and its own waiting tasks were cleared. Where the bot can't press the
+  shaman's OK itself, the shift then waited for you and was dropped after 12 hours. Now:
+  - when only you can do it, it is an idea in the log ("Skill shift idea, one step for you whenever you like"). The
+    bot keeps working; the points you free at the shaman go where the idea says. The idea ends after 12 hours.
+  - when the bot can do it itself, it does it only when the queue happens to be empty. It is skipped after a day.
+  - a shift you start yourself still lets the queue run empty first.
+- **Jobs that need their own clothes are no longer dropped one after another.** The game checks labor points when
+  a job is queued, in what you wear at that moment. Now:
+  - after the 2.5.0 clothes test your clothes go back on, and the job list is read again in them;
+  - a job that only opens in its own clothes goes in right behind the running task, with its clothes on first.
+    While one waits for that place, the queue is kept short (the running task and one more). Nothing stops.
+  - a job the game drops when queued behind another task is learned the same way.
+- **No quest work: crafting and XP first, town building last.** The order is quest work, then crafting materials,
+  then XP jobs, then town construction. Construction runs only when no XP job can go (for example HP too low for
+  the dangerous ones), with at most 2 runs queued. Items tab → **Town** → "...only when no XP job can go"
+  (`set buildlast off` for the old way).
 
 **Quests that can't move, Health, and the quest log (2.5.0)**
 - **Event items are left to you.** When the market refuses a buy order with "This item can't be sold" (holiday items

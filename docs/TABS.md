@@ -95,7 +95,8 @@ The win chance learns from your own results, so it gets more accurate the more y
   3. Press **Spend free points now**, or leave them and the bot spends them within 20 minutes.
 
   The shaman gets more expensive the more points you move, and cheaper again over the following days. Moving a few
-  at a time costs less.
+  at a time costs less. A shift the bot plans by itself never holds up work (2.5.1): when only you can do it, the log
+  suggests it.
 
 # Quests
 
@@ -124,7 +125,7 @@ unknown, labor points). Next to it, **Drop** cancels it in the game after asking
   - duel-safety banking amount;
   - longest walk to a job;
   - turn in finished quests while farming;
-  - build up the town when it's worth it;
+  - build up the town, only when no XP job can go (2.5.1; Items tab → Town);
   - use items;
   - sleep at home when out of energy.
 
@@ -143,7 +144,8 @@ unknown, labor points). Next to it, **Drop** cancels it in the game after asking
 - **Market:** buys quest items within your limits, at your home town only. It also buys the copies an upgrade needs
   at up to $1,000 a piece, or puts up a buy order for them (2.4.0).
 - **Items it uses:** XP and money items at once, energy items when out of energy, health items when hurt.
-- **Clothes:** the best set per job, using the game's own item calculator.
+- **Clothes:** the best set per job, using the game's own item calculator. A job that only opens in its own clothes
+  goes in right behind the running task, with its clothes on first (2.5.1).
 - **Upgrades:**
   - keeps the copies an upgrade needs;
   - buys missing ones at the home-town shops, or on the market, within your limits;

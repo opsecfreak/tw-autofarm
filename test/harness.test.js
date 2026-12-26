@@ -349,6 +349,7 @@ function boot(setup, presaved) {
   T.state.settings.shamanAuto = false; // (nor automatic skill shifts: the v1.9.7 tests switch them on)
   if (!presaved) Object.assign(T.state.settings, { helperAsk: true, helperName: 'HelperChar' }); // (the public defaults have no helper)
   T.state.settings.dropCheckMs = 0; // (v2.1.3: no wait after queueing; the drop test switches it on)
+  T.state.settings.buildLast = false; // (v2.5.1: construction only when no XP job can go; its own test switches it on)
   if (!presaved) Object.assign(T.state, { fresh: false, profile: 'kept' }); // (v2.1.5: no level profile; the profile test sets it)
   // Crafting is off by default since v1.4 (quests only); the crafting tests switch it back on.
   if (g.craftOn) Object.assign(T.state.settings, { autoCraft: true, farmMaterials: true, craftSharePct: 25, learnRecipes: true });
@@ -4486,6 +4487,200 @@ test('v2.5.0 a quest job that looks locked is tried in your best clothes for it:
   assert.equal(await T._.tryGearUnlock([]), false, 'not again within 10 minutes');
 });
 
+// ---------------------------------------------------------------- v2.5.1: jobs no longer stop
+test('v2.5.1 a skill shift the bot planned never holds up work: only you can do it at the shaman -> an idea for you, tasks go on being added', async () => {
+  const { g, T } = boot((g) => {
+    g.skills = SHAMAN_SKILLS();
+    g.Character.money = 1000;
+    g.Character.energy = 150;
+    g.TaskQueue.queue = [Object.assign(g.TaskJob(7, 1020, 1000, 600), { queueId: 9100, __twaf: true })];
+  });
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  await T._.loadSkillOverview(true);
+  assert.equal(T._.shamanByBot(), false, "the game's shaman request is not known");
+  // a shift 2.5.0 queued, holding up the queue for it
+  T._.queueShift(T._.shiftPlan(2), 'auto');
+  T.state.shiftDrain = Date.now() - 60000;
+  T.caches.shiftWait = 0;
+  await T.step();
+  assert.ok(!g.calls.some((c) => c[1] === 'task' && c[2] === 'cancel'), 'nothing cleared');
+  assert.equal(T.state.shift.status, 'semi');
+  assert.ok(T.state.shift.hint);
+  assert.ok(!T.state.shiftDrain && !T._.shiftDraining(), 'no waiting');
+  assert.ok(g.TaskQueue.queue.length > 1, 'new tasks added: ' + queued(g).join(', '));
+  assert.match(logText(T), /Skill shift idea, one step for you whenever you like \(the bot keeps working, nothing waits for it\)/);
+  // 12 hours on: the idea ends
+  T.state.shift.semiAt = Date.now() - 13 * 3600000;
+  T.caches.shiftWait = 0;
+  await T._.maybeShift();
+  assert.equal(T.state.shift, null);
+  assert.match(logText(T), /Skill shift idea ended: nothing was freed at the shaman in 12 hours/);
+});
+
+test('v2.5.1 a skill shift the bot can do itself goes when the queue is empty by itself: nothing cleared, no waiting; skipped after a day', async () => {
+  const setup = (g) => {
+    g.skills = SHAMAN_SKILLS();
+    g.Character.money = 1000;
+    g.Character.energy = 150;
+    g.applySkills = true;
+    g.TaskQueue.queue = [
+      Object.assign(g.TaskJob(7, 1020, 1000, 600), { queueId: 9301, __twaf: true }),
+      Object.assign(g.TaskJob(7, 1020, 1000, 600), { queueId: 9302, __twaf: true }),
+    ];
+  };
+  const { g, T } = boot(setup);
+  T._.setDuelRisk('balanced');
+  await T._.loadJobs();
+  T.state.shamanTpl = LEARNED_TPL();
+  await T._.loadSkillOverview(true);
+  assert.ok(T._.shamanByBot());
+  T._.queueShift(T._.shiftPlan(2), 'auto');
+  T.caches.shiftWait = 0;
+  await T._.maybeShift();
+  assert.ok(!g.calls.some((c) => c[1] === 'task' && c[2] === 'cancel'), 'nothing cleared');
+  assert.ok(!T.state.shiftDrain && !T._.shiftDraining(), 'no waiting');
+  assert.equal(T.state.shift.status, 'queued');
+  assert.equal((g.shamanCalls || []).length, 0, 'not with tasks queued');
+  g.TaskQueue.queue = [];
+  T.caches.shiftWait = 0;
+  await T._.maybeShift();
+  assert.equal((g.shamanCalls || []).length, 1, 'the queue was empty: it went');
+  // never an empty queue in a day: dropped (planned again later)
+  const b = boot(setup);
+  b.T._.setDuelRisk('balanced');
+  await b.T._.loadJobs();
+  b.T.state.shamanTpl = LEARNED_TPL();
+  await b.T._.loadSkillOverview(true);
+  b.T._.queueShift(b.T._.shiftPlan(2), 'auto');
+  b.T.state.shift.at = Date.now() - 25 * 3600000;
+  b.T.caches.shiftWait = 0;
+  await b.T._.maybeShift();
+  assert.equal(b.T.state.shift, null);
+  assert.match(logText(b.T), /Skill shift skipped: the queue was not empty when the bot looked/);
+});
+
+test('v2.5.1 the clothes test for a locked quest job puts your clothes back and reads the job list again: other jobs do not look doable in borrowed clothes', async () => {
+  const { g, T } = boot((g) => {
+    g.quests = [{ id: 970, title: 'Fort duty (Test)', accepted: true, finishable: false, requirements: [req('Guarding the fort (30 minutes)', 'task-finish-job', 5, 1800)] }];
+    g.itemDefs[3001000] = { item_id: 3001000, name: 'Old hat', type: 'head' };
+    g.itemDefs[3002000] = { item_id: 3002000, name: 'Fort hat', type: 'head' };
+    g.worn.head = 3001000;
+    g.bag[3002000] = 1;
+    g.bestSet[5] = [3002000];
+    // labor points come from the hat: the fort job and Hunting turkey open in the Fort hat only
+    Object.defineProperty(g, 'jsp', { configurable: true, get: () => (g.worn.head === 3002000 ? { 5: 12, 3: 30 } : { 5: 2, 3: 2 }), set: () => {} });
+  });
+  T.state.settings.autoEquip = true;
+  await T._.loadJobs(true);
+  await T._.loadQuests(true);
+  assert.equal(T.caches.jobs.byId[3].doable, false);
+  assert.equal(T.caches.jobs.byId[5].doable, false);
+  assert.equal(await T._.tryGearUnlock([]), true);
+  assert.equal(g.worn.head, 3001000, 'your own hat back on');
+  assert.equal(T.caches.jobs.byId[3].doable, false, 'Hunting turkey only looked doable in the borrowed hat');
+  assert.ok(T.caches.jobs.byId[5].doable && T.caches.jobs.byId[5].gearOnly, 'the fort job: doable in its own clothes');
+  assert.ok(T._.needsOwnGear(5) && !T._.needsOwnGear(3));
+  assert.match(logText(T), /Guarding the fort opens in your best clothes for it \(it was 4 labor points short in what you wore\)/);
+});
+
+test('v2.5.1 a job that needs its own clothes is not queued behind a waiting task; right behind the running one it goes in with its clothes on first', async () => {
+  const { g, T } = boot((g) => {
+    g.Character.energy = 150;
+    g.itemDefs[3002000] = { item_id: 3002000, name: 'Fort hat', type: 'head' };
+    g.bag[3002000] = 1;
+    g.bestSet[5] = [3002000];
+  });
+  T.state.settings.autoEquip = true;
+  T.state.settings.questPriority = false;
+  await T._.loadJobs(true);
+  await T._.loadMap(true);
+  T.caches.jobs.byId[5].gearOnly = true;
+  T.state.chain = [{ id: 'a', type: 'job', jobId: 5, duration: 'middle', stop: 'runs', runs: 9 }];
+  const run = Object.assign(g.TaskJob(7, 1020, 1000, 600), { queueId: 9401, __twaf: true });
+  const wait = Object.assign(g.TaskJob(7, 1020, 1000, 600), { queueId: 9402, __twaf: true });
+  assert.equal(T._.waitingAhead([run]), false);
+  assert.equal(T._.waitingAhead([run, wait]), true);
+  const held = T._.planNext([run, wait]);
+  assert.equal(held.kind, 'idle');
+  assert.match(held.why, /Guarding the fort goes in right behind the running task, in its own clothes/);
+  const p = T._.planNext([run]);
+  assert.equal(p.kind, 'job');
+  assert.equal(p.jobId, 5);
+  g.TaskQueue.queue = [run];
+  g.calls.length = 0;
+  assert.equal(await T._.addJob(p), true);
+  const iCarry = g.calls.findIndex((c) => c[0] === 'carry' && c[1] === 3002000);
+  const iAdd = g.calls.findIndex((c) => c[0] === 'add');
+  assert.ok(iCarry >= 0 && iCarry < iAdd, 'the Fort hat went on before it was queued');
+  assert.equal(g.TaskQueue.queue.length, 2);
+  // outside planning the job is not held back (the flag lives only while planning)
+  assert.equal(T._.isBlacklisted(5), false);
+});
+
+test('v2.5.1 a job the game drops when queued behind a waiting task (in its clothes) is learned: from then on only right behind the running task', async () => {
+  const { g, T } = boot((g) => (g.Character.energy = 150));
+  T.state.settings.autoEquip = true;
+  await T._.loadJobs();
+  T.state.settings.dropCheckMs = 30;
+  const add0 = g.TaskQueue.add.bind(g.TaskQueue);
+  g.TaskQueue.add = (t) => {
+    add0(t);
+    setTimeout(() => g.TaskQueue.queue.pop(), 5); // shown, then dropped by the game
+  };
+  g.TaskQueue.queue = [Object.assign(g.TaskJob(3, 900, 1000, 600), { queueId: 9501, __twaf: true }), Object.assign(g.TaskJob(3, 900, 1000, 600), { queueId: 9502, __twaf: true })];
+  const p = { kind: 'job', jobId: 7, x: 1020, y: 1000, duration: 600, cost: 5, why: 'Tending cotton 10m' };
+  assert.equal(await T._.addJob(p), false);
+  assert.ok(T._.needsOwnGear(7), 'learned: needs its own clothes');
+  assert.ok(T.state.blacklist[7] < Date.now() + 2 * 60000, 'a short wait, not 30 minutes');
+  assert.match(logText(T), /The game dropped Tending cotton when it was queued behind another task \(checked in that task's clothes\)/);
+  // dropped again right behind the running task, in its own clothes: it can't be done now
+  g.TaskQueue.queue = [Object.assign(g.TaskJob(3, 900, 1000, 600), { queueId: 9503, __twaf: true })];
+  delete T.state.blacklist[7];
+  assert.equal(await T._.addJob(p), false);
+  assert.equal(T.caches.jobs.byId[7].doable, false, 'until the job list is read again');
+  assert.ok(!T._.needsOwnGear(7));
+  assert.ok(T.state.blacklist[7] > Date.now() + 25 * 60000);
+});
+
+test('v2.5.1 a quest job waiting for its place keeps the queue short (the running task and one more); nothing stops', async () => {
+  const { g, T } = boot((g) => (g.Character.energy = 150));
+  await T._.loadJobs();
+  g.TaskQueue.queue = [Object.assign(g.TaskJob(7, 1020, 1000, 600), { queueId: 9601, __twaf: true }), Object.assign(g.TaskJob(7, 1020, 1000, 600), { queueId: 9602, __twaf: true })];
+  T.caches.gearHold = { id: 5, at: Date.now() };
+  await T.step();
+  assert.equal(g.TaskQueue.queue.length, 2, 'nothing added: ' + queued(g).join(', '));
+  assert.match(logText(T), /Guarding the fort needs its own clothes \(the game checks labor points when a task is queued\): the queue is kept short/);
+  // an old hold is gone: the queue fills again
+  T.caches.gearHold = { id: 5, at: Date.now() - 11 * 60000 };
+  await T.step();
+  assert.ok(g.TaskQueue.queue.length > 2, queued(g).join(', '));
+});
+
+test('v2.5.1 with no quest work: XP jobs before town construction; construction only when no XP job can go, at most 2 runs queued', async () => {
+  const setup = (g) => {
+    g.Character.energy = 150;
+    g.townhall = TOWNHALL;
+    g.construction = CONSTRUCTION(180, '35.064'); // 1 h: 180 XP for 12 energy = as good as Tending cotton
+  };
+  const { g, T } = boot(setup);
+  T.state.settings.buildLast = true;
+  T.state.settings.queueSlots = 1;
+  await T.step();
+  assert.equal(g.TaskQueue.queue[0] && g.TaskQueue.queue[0].type, 'job', 'an XP job, not construction: ' + queued(g).join(', '));
+  // no XP job can go: construction, 2 runs at most
+  const b = boot((g) => {
+    setup(g);
+    g.jsp = new Proxy({}, { get: () => -999 }); // every job (other tests add some) far out of reach
+  });
+  b.T.state.settings.buildLast = true;
+  b.T.state.settings.queueSlots = 6;
+  await b.T.step();
+  await b.T.step();
+  const builds = b.g.TaskQueue.queue.filter((t) => t.type === 'build').length;
+  assert.equal(builds, 2, queued(b.g).join(', '));
+});
+
 (async () => {
   let failed = 0;
   for (const t of tests) {
@@ -4513,7 +4708,7 @@ test('v2.0.5 shaman: a due shift lets the queue run empty (nothing queued is tou
   await T._.loadJobs();
   T.state.shamanTpl = { modifier: 'shaman', str: true, data: { attribute_modifications: {}, skill_modifications: {}, attribute_points_used: 0, skill_points_used: 0 }, sign: -1, by: 'watched' };
   await T._.loadSkillOverview(true);
-  T._.queueShift(T._.shiftPlan(2), 'auto');
+  T._.queueShift(T._.shiftPlan(2), 'you'); // v2.5.1: a shift you asked for (the bot's own never holds up the queue)
   await T.step();
   assert.equal((g.shamanCalls || []).length, 0, 'not with a task queued');
   assert.ok(T.state.shiftDrain > 0, 'waiting for an empty queue');
@@ -4546,7 +4741,7 @@ test('v2.0.5 shaman: a shift that cannot be paid does not hold up the queue; the
   await T._.loadJobs();
   await T._.loadSkillOverview(true);
   T.state.shamanCost = 50;
-  T._.queueShift(T._.shiftPlan(2), 'auto');
+  T._.queueShift(T._.shiftPlan(2), 'you'); // v2.5.1: a shift you asked for
   T.caches.shiftWait = 0;
   await T._.maybeShift();
   assert.ok(!T.state.shiftDrain, '$20 on you, $100 needed: no waiting');
@@ -5102,7 +5297,7 @@ test('v2.1.0 shaman: the bot clears its own waiting tasks (yours stay, the runni
   await T._.loadJobs();
   T.state.shamanTpl = LEARNED_TPL();
   await T._.loadSkillOverview(true);
-  T._.queueShift(T._.shiftPlan(2), 'auto');
+  T._.queueShift(T._.shiftPlan(2), 'you'); // v2.5.1: a shift you asked for (the bot's own never clears tasks)
   T.caches.shiftWait = 0;
   await T._.maybeShift();
   const cancel = g.calls.find((c) => c[1] === 'task' && c[2] === 'cancel');

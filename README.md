@@ -55,7 +55,7 @@ Pictures for every step: [docs/INSTALL.md](docs/INSTALL.md). Updates come by the
 | [Your town](docs/TOWN.md) | What your town needs, banking, the treasury share, a message to share with your town |
 | [The tabs](docs/TABS.md) | Every tab, one by one |
 | [Command card](docs/COMMANDS.md) | Every command for the command box ([page version](docs/command-card.html)) |
-| [What's new](docs/WHATS-NEW.md) | 2.0 to 2.5.0 |
+| [What's new](docs/WHATS-NEW.md) | 2.0 to 2.5.1 |
 | [Safety](docs/SAFETY.md) | What it never does |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | No button, two tabs, not banking and more |
 | [A helper character](docs/HELPER-CHARACTER.md) | Asking a second character in your town for items |

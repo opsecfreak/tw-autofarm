@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TW AutoFarm - quest items, XP grind, task chain
 // @namespace    twaf.local
-// @version      2.5.0
+// @version      2.5.1
 // @homepage     https://github.com/opsecfreak/tw-autofarm
 // @supportURL   https://github.com/opsecfreak/tw-autofarm/issues
 // @updateURL    https://raw.githubusercontent.com/opsecfreak/tw-autofarm/helper/tw-autofarm.user.js
@@ -31,7 +31,7 @@
   'use strict';
   const TEST = !!window.__TWAF_TEST__;
   if (window.TWAF && window.TWAF.version && !TEST) return; // already running in this page
-  const VERSION = '2.5.0 helper';
+  const VERSION = '2.5.1 helper';
 
   // ---------------------------------------------------------------- constants & defaults
   const DUR_KEYS = ['short', 'middle', 'long']; // 15 s, 10 min, 1 h
@@ -127,6 +127,7 @@
     jobBoostItems: true, // v1.9.3: use items that add labor points for named jobs ("+50 labor points towards ...") when that opens a job a quest needs
     buildTown: true, // XP grind: build up your home town (construction) when it gives about as much XP per energy
     buildMinPct: 60, // ...at least this % of the best job's XP per energy
+    buildLast: true, // v2.5.1: town construction only when no XP job can go (quest jobs, crafting materials and XP jobs first), at most 2 runs queued
     buildPay: 'town', // who pays for the construction: 'town' (treasury) or 'player' (your cash/bank)
     buildKey: '', // building to work on ('' = the one closest to its next stage; the church last)
     gearNormal: 'saved', // clothes when not dressed for a job: 'saved' (what you saved), 'duel' or 'adventure' set
@@ -979,7 +980,20 @@
   }
 
   // ---------------------------------------------------------------- planning helpers
-  const isBlacklisted = (jobId) => (state.blacklist[jobId] || 0) > now();
+  // v2.5.1: the game checks labor points when a task is QUEUED, in what you wear then (a task waiting ahead: its
+  // clothes). A job that needs its own clothes (it opened only in them, or the game dropped it when it was queued
+  // behind a waiting task) goes in only right behind the running task, with its clothes put on first.
+  const needsOwnGear = (jobId) => {
+    const j = C.jobs && C.jobs.byId && C.jobs.byId[jobId];
+    return !!(j && j.gearOnly) || now() - (Number((state.gearFirst || {})[jobId]) || 0) < 3 * 86400000;
+  };
+  const waitingAhead = (q) => (q || []).some((t, i) => !(i === 0 && taskStarted(t)));
+  const isBlacklisted = (jobId) => {
+    if ((state.blacklist[jobId] || 0) > now()) return true;
+    if (!C.gearAhead || !needsOwnGear(jobId)) return false;
+    if (C.inQuests && !C.gearSkip) C.gearSkip = jobId; // a quest job waiting for its place (the queue is kept short)
+    return true;
+  };
   function estMot(job) {
     return Math.max(0, job.motivation - (C.motRuns[job.id] || 0));
   }
@@ -1491,7 +1505,17 @@
     }
     return out;
   }
+  // v2.5.1: marks the quest planning (a quest job that needs its own clothes and has to wait keeps the queue short)
   function planQuests(q, from) {
+    const was = C.inQuests;
+    C.inQuests = true;
+    try {
+      return planQuests0(q, from);
+    } finally {
+      C.inQuests = was;
+    }
+  }
+  function planQuests0(q, from) {
     const res = { plan: null, pending: false, farmable: false };
     if (!C.quests || !C.jobs) return res;
     const s = S();
@@ -2250,17 +2274,32 @@
     C.gearTryAt = now();
     state.gearTried[cand.job.id] = now();
     const before = Number(cand.job.lp) || 0;
+    // v2.5.1: what you wear now goes back on afterwards, and the job list is read again in it. Live, the list read in
+    // the test clothes made other jobs look doable; the bot queued them in other clothes and the game dropped them one
+    // after another (Free slaves, Mine saltpeter, Marriage swindler, Work as a marshal).
+    const worn = G.wearNow();
+    const was = { dressed: state.dressed, job: state.dressedJob };
     await dressFor(cand.job.id);
+    let j = null;
+    try {
+      await loadJobs(true);
+      j = C.jobs.byId[cand.job.id];
+    } catch (e) {
+      j = null;
+    }
+    const opened = !!(j && j.doable && !j.gearOnly);
+    const lpNow = j ? Number(j.lp) || 0 : before;
+    if (opened) (state.gearOpens || (state.gearOpens = {}))[cand.job.id] = now();
+    const back = await wearBack(worn);
+    state.dressed = !!was.dressed || !back;
+    state.dressedJob = was.job;
     try {
       await loadJobs(true);
     } catch (e) {
-      return false;
+      /* read again on the next step */
     }
-    const j = C.jobs.byId[cand.job.id];
-    if (j && j.doable && !j.gearOnly) {
-      (state.gearOpens || (state.gearOpens = {}))[j.id] = now();
-      log(j.name + ' opens in your best clothes for it (it was ' + Math.max(1, 1 - Math.round(before)) + ' labor points short in what you wore): the bot does it in those clothes (' + cand.why + ').', 'good');
-    } else logOnce('geartry' + cand.job.id, cand.job.name + ' stays locked even in your best clothes for it (' + Math.max(1, 1 - Math.round(j ? Number(j.lp) || 0 : before)) + ' labor points short): new skill points go towards it (' + cand.why + ').');
+    if (opened) log(cand.job.name + ' opens in your best clothes for it (it was ' + Math.max(1, 1 - Math.round(before)) + ' labor points short in what you wore): the bot does it in those clothes, put on right before it starts (' + cand.why + ').', 'good');
+    else logOnce('geartry' + cand.job.id, cand.job.name + ' stays locked even in your best clothes for it (' + Math.max(1, 1 - Math.round(lpNow)) + ' labor points short): new skill points go towards it (' + cand.why + ').');
     save();
     return true;
   }
@@ -2468,7 +2507,7 @@
         const j = C.jobs.byId[obj.jobId];
         if (!j) return { kind: 'skip', why: 'unknown job ' + obj.jobId };
         if (!j.doable) return { kind: 'skip', why: "you can't do " + j.name + ' yet (labor points)' };
-        if (isBlacklisted(j.id)) return { kind: 'idle', why: j.name + ' failed a few times; retrying later' };
+        if (isBlacklisted(j.id)) return { kind: 'idle', why: C.gearAhead && needsOwnGear(j.id) && !((state.blacklist[j.id] || 0) > now()) ? j.name + ' goes in right behind the running task, in its own clothes' : j.name + ' failed a few times; retrying later' };
         const spot = nearestSpot(j, from);
         if (!spot) return { kind: 'skip', why: 'no map location for ' + j.name };
         const d = pickDur(j, obj.duration, 'long');
@@ -2493,10 +2532,17 @@
   // Picks the next thing to queue. Mutates the chain position (use preview() to look without changing it).
   // Before a long walk, a job on the way goes first (quest items, materials, XP).
   function planNext(q) {
-    const from = queueEndPos(q);
-    if (!from) return { kind: 'idle', why: 'waiting for the character position' };
-    const p = planNextStop(q, from);
-    return wayStop(q, from, p) || p;
+    C.gearAhead = !!S().autoEquip && waitingAhead(q); // v2.5.1
+    C.gearSkip = 0;
+    try {
+      const from = queueEndPos(q);
+      if (!from) return { kind: 'idle', why: 'waiting for the character position' };
+      const p = planNextStop(q, from);
+      return wayStop(q, from, p) || p;
+    } finally {
+      C.gearAhead = false;
+      if (!C.quiet) C.gearHold = C.gearSkip ? { id: C.gearSkip, at: now() } : null;
+    }
   }
   // Farm tab: XP or money farming (for a set time, then back to quests). Quests wait, except finished ones nearby.
   // v2.0.4: the helper character stays on quests when its helper script says so (the owner's word): quest work and
@@ -2720,8 +2766,11 @@
   // and records it as the bot's own. This is the only way the bot adds anything to your queue.
   async function queueTask(task, jobHint) {
     const before = G.queue().length;
-    // v2.0.3: an empty queue starts the task at once: its clothes first.
-    if (!before) {
+    // v2.0.3: an empty queue starts the task at once: its clothes first. v2.5.1: also right behind the running task
+    // (the game reads the clothes when a task starts, so the running one keeps its own; the labor points are checked
+    // now, in these).
+    const head0 = G.queue()[0];
+    if (!before || (before === 1 && taskStarted(head0) && !/duel/.test(tType(head0)))) {
       try {
         await dressForTask(task, jobHint);
       } catch (e) {
@@ -2805,6 +2854,7 @@
         return false;
       }
     }
+    const ahead = waitingAhead(G.queue()); // v2.5.1: queued behind a task that has not started (checked in its clothes)
     let ok;
     try {
       ok = await queueTask(new TaskJob(p.jobId, p.x, p.y, p.duration), p.jobId);
@@ -2821,6 +2871,20 @@
         if (/queue|slot|full|maximum|too many|limit/i.test(dr.msg) && dr.len >= 1 && dr.len < G.queueLimit()) {
           learnCap(dr.len);
           return false;
+        }
+        // v2.5.1: dropped while queued behind a waiting task, so checked in that task's clothes: from now on it goes in
+        // only right behind the running task, in its own clothes. Dropped in its own clothes: it can't be done now.
+        if (ahead && S().autoEquip && !(dr.msg && !/labor|skill|point/i.test(dr.msg))) {
+          (state.gearFirst || (state.gearFirst = {}))[p.jobId] = now();
+          state.blacklist[p.jobId] = now() + 60000;
+          logOnce('gearfirst' + p.jobId, 'The game dropped ' + G.jobName(p.jobId) + ' when it was queued behind another task (checked in that task\'s clothes): from now on it goes in only right behind the running task, with its own clothes on.', 'warn');
+          return false;
+        }
+        const dj = C.jobs && C.jobs.byId[p.jobId];
+        if (dj && (dj.gearOnly || (state.gearFirst || {})[p.jobId])) {
+          dj.doable = false; // until the job list is read again
+          if (state.gearOpens) delete state.gearOpens[p.jobId];
+          if (state.gearFirst) delete state.gearFirst[p.jobId];
         }
         state.blacklist[p.jobId] = now() + 30 * 60000;
         logOnce('dropped' + p.jobId + ':' + dr.msg, 'The game dropped ' + G.jobName(p.jobId) + ' right after it was queued' + (dr.msg ? ' (it said: "' + dr.msg + '")' : ' (no reason given)') + ': not counted as a run, and that job waits 30 minutes.', 'warn');
@@ -4130,6 +4194,15 @@
       await dressDefault(); // sleep and the rest: your normal clothes
       state.dressedJob = 0;
     }
+  }
+  // v2.5.1: puts back what you wore ({slot: item id} from G.wearNow()); a slot that was empty stays as it is.
+  async function wearBack(worn) {
+    let ok = true;
+    for (const slot of Object.keys(worn || {})) {
+      const id = Number(worn[slot]);
+      if (id && !sameItem(G.wornId(slot), id) && slotFree(slot) && !(await wearItem(id))) ok = false;
+    }
+    return ok;
   }
   // Back into your normal clothes (your saved ones, or the duel / adventure set: Items tab).
   async function dressDefault() {
@@ -6229,6 +6302,10 @@
     if (s.maxTravelMin > 0 && isFinite(travel) && travel > s.maxTravelMin * 60) return null;
     const byTown = s.buildPay !== 'player';
     const queued = q.filter((t) => tType(t) === 'build').length;
+    // v2.5.1: quest jobs, crafting materials and XP jobs first: construction only when no XP job can go, and at most
+    // 2 runs queued, so the bot looks for XP jobs again every hour or two. Live: 8 one-hour runs queued at once.
+    if (s.buildLast && xpPlan && xpPlan.kind === 'job') return null;
+    if (s.buildLast && queued >= 2) return null;
     let best = null;
     for (const d of C.build.durs) {
       if (d.secs > 3600) continue; // 1 h at most, so the queue keeps moving
@@ -8732,6 +8809,21 @@
     }
     return false;
   }
+  // v2.5.1: can the bot make the shaman call itself? Live: "SkillsWindow.butShamanOkClicked not found", so every shift
+  // it planned waited for you at the shaman, and held up the queue (no new tasks, its waiting tasks cleared) meanwhile.
+  const shamanByBot = () => !state.shamanNoAuto && S().shamanRun === 'auto' && !!shamanTpl();
+  // v2.5.1: a shift the bot planned that only you can do at the shaman: an idea for you, nothing waits for it (no
+  // cleared tasks, no empty-queue wait). The points you free go where it says; the idea ends after 12 hours.
+  function hintShift(sh) {
+    sh.status = 'semi';
+    sh.semiAt = now();
+    sh.byHand = true;
+    sh.hint = true;
+    state.shiftDrain = 0;
+    setShamanPermit(sh.from, 12 * 3600000);
+    log('Skill shift idea, one step for you whenever you like (the bot keeps working, nothing waits for it): with nothing queued, open Skills in the game and click the shaman (Indian symbol). Lower ' + moveText(sh.from) + ' and press OK (dollars only). The bot then puts the ' + sh.total + ' points into ' + moveText(sh.to) + ' by itself. The idea ends in 12 hours.', 'warn');
+    save();
+  }
   async function maybeShift() {
     const s = S();
     if (!s.autoSkills || s.dryRun || now() < (C.shiftWait || 0)) return false;
@@ -8753,7 +8845,13 @@
     const sh = state.shift;
     if (!sh) return false;
     if ((sh.status === 'semi' || sh.status === 'freed') && now() - (sh.semiAt || sh.at) > 12 * 3600000) {
-      endShift('Skill shift dropped: nothing was freed at the shaman in 12 hours (the bot plans a new one later).', 'warn');
+      if (sh.hint) endShift('Skill shift idea ended: nothing was freed at the shaman in 12 hours (no work waited for it).', 'info');
+      else endShift('Skill shift dropped: nothing was freed at the shaman in 12 hours (the bot plans a new one later).', 'warn');
+      return false;
+    }
+    // v2.5.1: planned by the bot, and only you can do it at the shaman: an idea for you (also a shift queued by 2.5.0)
+    if (sh.by === 'auto' && !sh.reskill && sh.status === 'queued' && !shamanByBot()) {
+      hintShift(sh);
       return false;
     }
     if (sh.status !== 'queued') return false;
@@ -8762,6 +8860,17 @@
     // moment the queue is empty (after a sleep, too). At most shamanDrainH hours, then 6 hours of normal work.
     const q = G.queue();
     if (q.length) {
+      // v2.5.1: a shift the bot planned by itself goes only when the queue is empty by itself: nothing is cleared and
+      // new tasks go on being added. Not empty at any look in shamanEveryH hours: dropped (planned again later).
+      if (sh.by === 'auto' && !sh.reskill) {
+        state.shiftDrain = 0;
+        if (now() - (Number(sh.at) || 0) > every) {
+          endShift('Skill shift skipped: the queue was not empty when the bot looked (it does not stop work for a shift it planned itself).', 'info');
+          return false;
+        }
+        C.shiftWait = now() + 15000;
+        return false;
+      }
       // Only when the shift can be paid (price per point learned from the last one): else no reason to wait.
       const need = shiftCost(sh);
       if (need < 0 && sh.reskill) return reskillLimit(Number(state.shamanCost) || 0);
@@ -8835,7 +8944,7 @@
   // v2.0.5: a due skill shift waits for an empty queue: no new tasks meanwhile (none of yours or the bot's is removed).
   function shiftDraining() {
     const sh = state.shift;
-    if (!state.shiftDrain || !sh || !(sh.status === 'queued' || (sh.reskill && sh.status === 'semi'))) {
+    if (!state.shiftDrain || !sh || !(sh.status === 'queued' || (sh.reskill && sh.status === 'semi')) || (sh.by === 'auto' && !sh.reskill)) {
       state.shiftDrain = 0;
       return false;
     }
@@ -8924,7 +9033,7 @@
       const msg = errText(r);
       // v2.0.5: something got queued meanwhile: not a bad request, it waits for an empty queue again.
       if (/assignment|no (task|job)s? (are|is) active|while .*(work|task)|tasks? (are|is) (active|running)/i.test(msg)) {
-        state.shiftDrain = state.shiftDrain || now();
+        if (sh.by !== 'auto' || sh.reskill) state.shiftDrain = state.shiftDrain || now(); // v2.5.1: not for the bot's own plan
         C.shiftWait = now() + 15000;
         logOnce('shamanbusy', 'Skill shift waits for an empty queue (the shaman said: ' + msg + ').');
         return false;
@@ -10378,6 +10487,13 @@
       }
       // v2.0.9: a duel session (queue empty, duel set on, then the duels) goes before new work and trips
       if (S().duelSession && state.duelSess && (await duelStep(q))) return;
+      // v2.5.1: a quest job that needs its own clothes waits for the place right behind the running task: the queue is
+      // kept at the running task and one more, so it goes in within one task. Nothing stops meanwhile.
+      if (C.gearHold && now() - C.gearHold.at < 10 * 60000 && q.length >= 2) {
+        state.lastProgress = now();
+        logOnce('gearhold' + C.gearHold.id, G.jobName(C.gearHold.id) + ' needs its own clothes (the game checks labor points when a task is queued): the queue is kept short, so it goes in right behind the running task with its clothes on.');
+        return setPlanText(G.jobName(C.gearHold.id) + ' goes in right behind the running task, in its own clothes (queue kept short: ' + q.length + ' tasks)');
+      }
       const slots = queueSlots();
       if (q.length >= slots) return setPlanText('Queue full (' + q.length + '/' + slots + ')');
       if (farmMode() === 'quests') farGoalStep(q);
@@ -12160,7 +12276,7 @@
         '<fieldset><legend>Duels and adventures</legend>' + UI.chk('duelNpc', 'Fight saloon NPC duels for XP while I stand in a town (experimental; never players)') +
         UI.num('duelNpcPerDay', 'At most this many a day') + UI.num('duelMinHpPct', 'Only with HP at least (%)') + UI.num('duelLevelOver', 'NPCs at most this many levels above me') +
         '<div class="muted">Today: ' + (dd.day === localDate(new Date()) ? dd.n || 0 : 0) + ' / ' + s.duelNpcPerDay + (dd.pauseUntil > now() ? ' · paused after a lost duel until ' + fmtWhen(dd.pauseUntil) : '') + '. It wears the duel set for them. Adventures are played live, so the bot only keeps the adventure set ready.</div></fieldset>';
-      html += '<fieldset><legend>Town</legend>' + UI.num('townSharePct', 'Of every deposit, put this % into the town treasury') + UI.chk('buildTown', 'XP grind: build up my home town when it gives about as much XP per energy as the best job') + UI.num('buildMinPct', '...at least this % of the best job (100 = only when as good)');
+      html += '<fieldset><legend>Town</legend>' + UI.num('townSharePct', 'Of every deposit, put this % into the town treasury') + UI.chk('buildTown', 'XP grind: build up my home town when it gives about as much XP per energy as the best job') + UI.chk('buildLast', '...only when no XP job can go (quests, crafting and XP jobs first)') + UI.num('buildMinPct', '...at least this % of the best job (100 = only when as good)');
       html += '<div class="row"><label>Paid by</label><select data-s="buildPay"><option value="town"' + (s.buildPay !== 'player' ? ' selected' : '') + '>the town treasury</option><option value="player"' + (s.buildPay === 'player' ? ' selected' : '') + '>me (cash / bank)</option></select></div>';
       if (C.build && C.build.list.length) {
         html += '<div class="row"><label>Building</label><select data-s="buildKey"><option value="">closest to its next stage</option>' + C.build.open.map((x) => '<option value="' + esc(x.key) + '"' + (s.buildKey === x.key ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select></div>';
@@ -12865,6 +12981,7 @@
     repeatable: { key: 'workRepeatable', bool: true, also: 'acquireRepeatable' },
     crafting: { key: 'autoCraft', bool: true },
     craftwhenidle: { key: 'craftWhenIdle', bool: true },
+    buildlast: { key: 'buildLast', bool: true }, // v2.5.1
     buying: { key: 'marketBuyQuest', bool: true },
     buymax: { key: 'marketBuyMax', num: [0, 1e9], downOnly: true },
     daymax: { key: 'marketDayMax', num: [0, 1e9], downOnly: true },
@@ -13052,7 +13169,7 @@
     stop: () => setRunning(false),
     cmd: (t) => runCommand(t), // v2.1.4: the command box
     // exposed for the test harness
-    _: { eventItem, tryGearUnlock, dropQuest, giversHere, atGiver, skillPlanFor, shiftProtected, placeBuyOrder, questBuyList, jobsWeights, maybeUpgradeAuto, upCostRatio, upNuggetCheck, recipeSellCandidates, upAutoText, deliverToMain, sendToMain, helperSide, mainOrders, syncMainStock, upgradeTargets, upgradeable, upCopies, upSpare, maybeUpgradeBuy, upgradesText, watchUpgrade, goalPoints, goalAttrs, skillHave, skillGapRows, skillsText, skillOvFrom, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
+    _: { needsOwnGear, waitingAhead, isBlacklisted, shamanByBot, wearBack, eventItem, tryGearUnlock, dropQuest, giversHere, atGiver, skillPlanFor, shiftProtected, placeBuyOrder, questBuyList, jobsWeights, maybeUpgradeAuto, upCostRatio, upNuggetCheck, recipeSellCandidates, upAutoText, deliverToMain, sendToMain, helperSide, mainOrders, syncMainStock, upgradeTargets, upgradeable, upCopies, upSpare, maybeUpgradeBuy, upgradesText, watchUpgrade, goalPoints, goalAttrs, skillHave, skillGapRows, skillsText, skillOvFrom, isOwnTask, userTasks, maybeDeposit, bankWalk, planNext, planQuests, planXp, planForItem, itemNeeds, itemCandidates, orderedQuests, pendingYield, pickRoom, parseQuest, loadJobs, loadMap, loadQuests, motFactor, baseId, isDone, describe, queueEndPos, save, load, setKey: (k) => (storeKey = k),
       mixCrafting, dressForQueue, tripStep, tripPlaces, awayBankStop, maybeDepositAway, levelStart, levelLine, maybeUseItems, wearQuestItems, craftBlockers, fastestAnimal, parseStep, timeRuns, stepPlan, loadBuild, planBuild, feederRecipes, planAhead, giversHere, arriveHere, atGiver, maybeDuelNpc, parseSkills, setWear, unusedClothes, materialNeeds, planMaterials, wayStop, sellCandidates, maybeSell, maybeCraft, loadCraft, craftTargets, craftFocus, trackQueue, trackBag, reportSections, reportText, newReport, acquireQuests, visitGiver, dressFor, dressDefault, dressForTask, taskStarted, helperKeepsQuests, seedStock, questReserve, localDate, renderItemsHtml: () => UI.renderItems,
         setAway, awayLeft, maybeSkills, skillPlanFor, blockedJobs, maybeMarket, questBuyList, maybeUseHelpers, itemUseKind, maybeDuelPlayer, presetWear, farGoalStep, farGoals, nightLeft, identifyLocations, checkWanted, shopWalk, pickupStep, locLabel, farmMode, topJobs, xpUnlockTarget, finishQuest, helperWants, askHelper, findItemBase, openGameWindow, openQuestWindows, spareGear, bagGear, gearListText, parseGearList, meetStep, meetIn, duelOdds, judgeDuel, duelPayoff, energyItemFor, useBar, energyAmt, hpAmt, duelBuffOf, startLevelUp, stopLevelUp, setDuelRisk, xpRate, sampleXp, readOwnOffers, tradeRows, rankOpponents, watchPlayerDuel, duelStyle, duelWeights, duelWeapon, keepItem, skillFocusNow, duelPoints, shamanPlan, loadSkillOverview, planNextStop, askHelper, duelWalkSecs, useItem, dayCount, isBox, adviceOptions, adviceMeasured, adviceVerdict, recipeEconomics, oppRecord, oppBounty, questRewardXp, questRecipeFor, resolveSpot, itemNeeds, questCashNeed, duelPayoff, buyFromShop, jobBoosts, maybeJobBoost, balancedWeights, balancedAttrs, sharePoints, maybeUseItems, maybeCraft, maybeDuelNpc, planQuests, bankWalk, atGiver, helperCashNeed, inQuestArea,
         noDuels, keyJobs, hpPerPoint, unlockGoals, pointText, skillGoals, placedPoints, shiftWeights, shiftPlan, shamanFromCode, shamanTpl, shamanPayload, watchShaman, learnShaman, queueShift, maybeShift, runShift, shiftTargets, gearSellCandidates, gearForShop, gearInUse, sellOnMarket, isHelperChar,
